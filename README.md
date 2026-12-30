@@ -1,5 +1,7 @@
 # guarda-banco
 
+*[Read this in English](README.en.md)*
+
 [![testes](https://github.com/fabriciojunio/guarda-banco/actions/workflows/testes.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/testes.yml)
 
 Proteção contra `DELETE` e `UPDATE` acidentais dentro do servidor de banco.
