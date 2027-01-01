@@ -72,6 +72,22 @@ begin
       from guarda.politica
      where esquema = p_esquema and tabela = p_tabela;
 
+    -- Partição sem política própria herda a da tabela mãe, subindo até
+    -- achar. Quem opera o banco pensa em "app.evento", não nas partições
+    -- mensais dela.
+    if not found then
+        select pol.* into v_pol
+          from pg_partition_ancestors(
+                   to_regclass(format('%I.%I', p_esquema, p_tabela)))
+               with ordinality as a (relid, nivel)
+          join pg_class c         on c.oid = a.relid
+          join pg_namespace n     on n.oid = c.relnamespace
+          join guarda.politica pol on pol.esquema = n.nspname
+                                  and pol.tabela = c.relname
+         order by a.nivel
+         limit 1;
+    end if;
+
     if found and not v_pol.ativo then
         return null;
     end if;
