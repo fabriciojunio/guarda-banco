@@ -213,6 +213,15 @@ SELECT s.name AS esquema,
                       AND tr.is_disabled = 0);
 GO
 
+-- Política de tabela que não existe mais. Com ativo = 0, a próxima tabela com
+-- esse nome nasce desligada.
+CREATE OR ALTER VIEW guarda.politica_orfa
+AS
+SELECT p.esquema, p.tabela, p.ativo, p.limite_delete, p.limite_update, p.observacao
+  FROM guarda.politica p
+ WHERE OBJECT_ID(QUOTENAME(p.esquema) + N'.' + QUOTENAME(p.tabela), 'U') IS NULL;
+GO
+
 CREATE OR ALTER VIEW guarda.triggers_desativados
 AS
 SELECT s.name AS esquema, t.name AS tabela, tr.name AS trigger_nome

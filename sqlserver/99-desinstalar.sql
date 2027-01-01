@@ -46,6 +46,7 @@ GO
 SELECT * INTO dbo.guarda_evento_arquivo FROM guarda.evento;
 GO
 DROP VIEW  guarda.sem_protecao;
+DROP VIEW  IF EXISTS guarda.politica_orfa;
 DROP VIEW  guarda.triggers_desativados;
 DROP VIEW  guarda.painel_30d;
 DROP VIEW  guarda.transacoes_presas;
