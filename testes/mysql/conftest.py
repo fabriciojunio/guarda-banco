@@ -72,7 +72,7 @@ def operador(dba, dsn: str) -> Iterator[pymysql.cursors.Cursor]:
     with open("mysql/04-privilegios.sql", encoding="utf-8") as arquivo:
         linhas = [linha for linha in arquivo if not linha.startswith("--")]
     for comando in "".join(linhas).split(";"):
-        if comando.strip().startswith(("CREATE ROLE", "GRANT")):
+        if comando.strip().startswith(("CREATE ROLE", "GRANT", "REVOKE")):
             dba.execute(comando)
     dba.execute(f"grant app_escrita to {USUARIO}")
     dba.execute(f"set default role all to {USUARIO}")

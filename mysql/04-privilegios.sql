@@ -33,10 +33,11 @@ GRANT EXECUTE ON guarda.*            TO app_leitura, app_escrita;
 -- trigger nenhum. Nenhum GRANT de DROP para quem opera o dia a dia.
 --
 -- DROP e ALTER também cobrem DROP TABLE e ALTER TABLE DROP COLUMN, que
--- também não têm trigger. Não conceda.
+-- também não têm trigger. Não conceda. IF EXISTS (MySQL 8.0.30) porque o
+-- REVOKE falha quando não há o que tirar.
 -- ---------------------------------------------------------------------
-REVOKE DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_escrita;
-REVOKE DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_leitura;
+REVOKE IF EXISTS DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_escrita;
+REVOKE IF EXISTS DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_leitura;
 
 -- ---------------------------------------------------------------------
 -- Contas nominais
