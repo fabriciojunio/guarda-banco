@@ -356,6 +356,7 @@ function desenharFaixa() {
 const CARTOES = [
   ["limite_delete_padrao", "Limite DELETE padrão"],
   ["limite_update_padrao", "Limite UPDATE padrão"],
+  ["limite_transacao_padrao", "Limite por transação"],
   ["registrar_acima_de", "Audita acima de"],
   ["exigir_justificativa", "Exige justificativa"],
   ["proteger_ddl", "Protege DDL"],
@@ -593,7 +594,9 @@ function abrirDialogoConfig(chave, rotulo, valorAtual) {
     titulo: rotulo,
     texto: booleana
       ? "Aceita os valores sim e nao, escritos assim mesmo, sem acento. Vale para o banco inteiro."
-      : "Vale para toda tabela que não tenha limite próprio.",
+      : chave === "limite_transacao_padrao"
+        ? "Soma os comandos da mesma transação em cada tabela. 0 desliga."
+        : "Vale para toda tabela que não tenha limite próprio.",
     aviso: chave === "proteger_ddl" && valorAtual === "sim"
       ? "Colocar 'nao' aqui faz o guard parar de bloquear DROP TABLE e DROP COLUMN "
         + "no banco inteiro. Ele continua registrando."

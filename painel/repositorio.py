@@ -76,17 +76,46 @@ def validar_motivo(motivo: str | None) -> str:
 
 
 def validar_limite(valor: Any, nome: str) -> int | None:
+    """Só dígitos de 0 a 9. int() aceitaria "5_000", 1.9 e True."""
     if valor is None or valor == "":
         return None
-    try:
-        numero = int(valor)
-    except (TypeError, ValueError):
-        raise ErroDeUso(f"{nome} precisa ser um número inteiro.") from None
+    texto = str(valor).strip() if isinstance(valor, int | str) else ""
+    if isinstance(valor, bool) or not texto.removeprefix("-").isdecimal() or not texto.isascii():
+        raise ErroDeUso(f"{nome} precisa ser um número inteiro.")
+    numero = int(texto)
     if numero < 0:
         raise ErroDeUso(f"{nome} não pode ser negativo.")
     if numero > 1_000_000_000:
         raise ErroDeUso(f"{nome} está absurdamente alto, confira o valor.")
     return numero
+
+
+CHAVES_NUMERICAS = {
+    "limite_delete_padrao",
+    "limite_update_padrao",
+    "limite_transacao_padrao",
+    "registrar_acima_de",
+    "janela_liberacao_seg",
+}
+CHAVES_SIM_NAO = {"exigir_justificativa", "proteger_ddl", "exigir_performance_schema"}
+# papel_admin fica de fora: trocar o papel daria poder de DDL a quem está na tela
+CHAVES_EDITAVEIS = CHAVES_NUMERICAS | CHAVES_SIM_NAO | {"ambiente"}
+
+
+def validar_config(chave: str, valor: Any) -> str:
+    """Devolve o valor como ele deve ser gravado."""
+    if chave not in CHAVES_EDITAVEIS:
+        raise ErroDeUso(f"Chave '{chave}' não pode ser alterada pelo painel.")
+    texto = str(valor).strip()
+    if not texto:
+        raise ErroDeUso("Valor não pode ficar vazio.")
+    if len(texto) > 200:
+        raise ErroDeUso("Valor longo demais.")
+    if chave in CHAVES_NUMERICAS:
+        return str(validar_limite(valor, chave))
+    if chave in CHAVES_SIM_NAO and texto not in ("sim", "nao"):
+        raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
+    return texto
 
 
 class Repositorio(Protocol):
@@ -112,16 +141,6 @@ class Repositorio(Protocol):
 # ---------------------------------------------------------------------------
 # Base com o que não depende de engine
 # ---------------------------------------------------------------------------
-CHAVES_EDITAVEIS = {
-    "limite_delete_padrao",
-    "limite_update_padrao",
-    "registrar_acima_de",
-    "exigir_justificativa",
-    "proteger_ddl",
-    "ambiente",
-    "janela_liberacao_seg",
-    "exigir_performance_schema",
-}
 
 
 class RepositorioSQL:
@@ -236,21 +255,7 @@ class RepositorioSQL:
 
     def salvar_config(self, chave: str, valor: str, motivo: str, quem: str) -> None:
         motivo = validar_motivo(motivo)
-
-        if chave not in CHAVES_EDITAVEIS:
-            raise ErroDeUso(f"Chave '{chave}' não pode ser alterada pelo painel.")
-
-        valor = str(valor).strip()
-        if not valor:
-            raise ErroDeUso("Valor não pode ficar vazio.")
-        if len(valor) > 200:
-            raise ErroDeUso("Valor longo demais.")
-
-        if chave.startswith("limite_") or chave in ("registrar_acima_de", "janela_liberacao_seg"):
-            validar_limite(valor, chave)
-        if chave in ("exigir_justificativa", "proteger_ddl", "exigir_performance_schema"):
-            if valor not in ("sim", "nao"):
-                raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
+        valor = validar_config(chave, valor)
 
         with self._transacao() as cur:
             cur.execute(self.SQL_UPDATE_CONFIG, (valor, chave))
@@ -513,6 +518,7 @@ class RepositorioMemoria:
             "ambiente": "homologacao",
             "limite_delete_padrao": "500",
             "limite_update_padrao": "500",
+            "limite_transacao_padrao": "5000",
             "registrar_acima_de": "100",
             "exigir_justificativa": "sim",
             "proteger_ddl": "sim",
@@ -563,16 +569,10 @@ class RepositorioMemoria:
 
     def salvar_config(self, chave, valor, motivo, quem):
         motivo = validar_motivo(motivo)
-        if chave not in CHAVES_EDITAVEIS:
-            raise ErroDeUso(f"Chave '{chave}' não pode ser alterada pelo painel.")
+        valor = validar_config(chave, valor)
         if chave not in self._config:
             raise ErroDeUso(f"Chave '{chave}' não existe em guarda.config.")
-        if chave.startswith("limite_") or chave in ("registrar_acima_de", "janela_liberacao_seg"):
-            validar_limite(valor, chave)
-        if chave in ("exigir_justificativa", "proteger_ddl", "exigir_performance_schema"):
-            if valor not in ("sim", "nao"):
-                raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
-        self._config[chave] = str(valor)
+        self._config[chave] = valor
         self._eventos.insert(0, Evento(
             "2026-07-29 12:00:00", "configuracao", f"PAINEL CONFIG {chave}={valor}",
             None, None, None, None, motivo, quem, "guarda-painel",
