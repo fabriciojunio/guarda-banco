@@ -142,16 +142,22 @@ begin
         return;
     end if;
 
+    -- Procura pela função, e não pelo nome da trigger: quem renomeia a
+    -- trigger para escondê-la não muda a função que ela chama. O estado
+    -- 'R' também conta como desligada, porque ENABLE REPLICA TRIGGER faz
+    -- a trigger só disparar em sessão de replicação.
     select string_agg(format('%s.%s -> %s', n.nspname, c.relname, t.tgname), ', ')
       into v_desligadas
       from pg_trigger t
+      join pg_proc p      on p.oid = t.tgfoid
+      join pg_namespace f on f.oid = p.pronamespace
       join pg_class c     on c.oid = t.tgrelid
       join pg_namespace n on n.oid = c.relnamespace
-     where t.tgname like 'guarda\_%'
-       and t.tgenabled = 'D';
+     where f.nspname = 'guarda'
+       and (t.tgenabled in ('D', 'R') or t.tgname not like 'guarda\_%');
 
     if v_desligadas is not null then
-        raise exception 'GUARDA: desativar a proteção não é permitido (%).', v_desligadas
+        raise exception 'GUARDA: desativar ou renomear a proteção não é permitido (%).', v_desligadas
             using hint = 'Para desligar em uma tabela, use guarda.politica.ativo = false, '
                       || 'que fica registrado e auditável.';
     end if;
@@ -204,7 +210,7 @@ create event trigger guarda_et_drop
 drop event trigger if exists guarda_et_alter;
 create event trigger guarda_et_alter
     on ddl_command_end
-    when tag in ('ALTER TABLE')
+    when tag in ('ALTER TABLE', 'ALTER TRIGGER')
     execute procedure guarda.proteger_alter();
 
 -- Este é criado em 04-instalador.sql, depois que guarda.instalar existe.
