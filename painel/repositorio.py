@@ -15,6 +15,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 
@@ -55,6 +56,16 @@ class Evento:
     justificativa: str | None
     usuario: str | None
     aplicacao: str | None
+
+
+@dataclass
+class Sugestao:
+    esquema: str
+    tabela: str
+    comando: str
+    limite_atual: int
+    limite_sugerido: int
+    motivo: str
 
 
 MOTIVO_MINIMO = 15
@@ -124,6 +135,7 @@ class Repositorio(Protocol):
     def config(self) -> dict[str, str]: ...
     def tabelas(self) -> list[Tabela]: ...
     def eventos(self, limite: int = 100) -> list[Evento]: ...
+    def sugestoes(self) -> list[Sugestao]: ...
     def salvar_tabela(
         self,
         esquema: str,
@@ -220,6 +232,10 @@ class RepositorioSQL:
                 )
                 for linha in cur.fetchall()
             ]
+
+    def sugestoes(self) -> list[Sugestao]:
+        """Só o PostgreSQL tem a análise, e mesmo nele a etapa 6 é opcional."""
+        return []
 
     # -- escrita ----------------------------------------------------------
     def salvar_tabela(
@@ -331,6 +347,17 @@ class RepositorioPostgres(RepositorioSQL):
                 (select valor from guarda.config where chave = 'ambiente'),
                 %s, current_user, 'guarda-painel')
     """
+
+    def sugestoes(self) -> list[Sugestao]:
+        with self._transacao() as cur:
+            cur.execute("select to_regclass('guarda.sugestao_limite') is not null")
+            if not cur.fetchone()[0]:
+                return []
+            cur.execute(
+                "select esquema, tabela, comando, limite_atual, limite_sugerido, motivo "
+                "from guarda.sugestao_limite"
+            )
+            return [Sugestao(*linha) for linha in cur.fetchall()]
 
     @classmethod
     def conectar(cls, dsn: str) -> RepositorioPostgres:
@@ -535,7 +562,7 @@ class RepositorioMemoria:
                 10000,
                 None,
                 48_120_004,
-                "expurgo diario em lotes, OS-4821",
+                "expurgo diário em lotes, OS-4821",
             ),
             Tabela("public", "staging_importacao", False, True, None, None, 0, None),
         ]
@@ -550,6 +577,13 @@ class RepositorioMemoria:
 
     def eventos(self, limite: int = 100) -> list[Evento]:
         return self._eventos[:limite]
+
+    def sugestoes(self) -> list[Sugestao]:
+        (pedido,) = (t for t in self._tabelas if t.tabela == "pedido")
+        if pedido.limite_update != 500:
+            return []
+        motivo = "liberada em 9 dias diferentes, 95% até 1.480 linhas"
+        return [Sugestao("public", "pedido", "UPDATE", 500, 1800, motivo)]
 
     def salvar_tabela(self, esquema, tabela, ativo, limite_delete, limite_update, motivo, quem):
         motivo = validar_motivo(motivo)
@@ -575,7 +609,7 @@ class RepositorioMemoria:
         self._eventos.insert(
             0,
             Evento(
-                "2026-07-29 12:00:00",
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "configuracao",
                 "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU",
                 esquema,
@@ -597,7 +631,7 @@ class RepositorioMemoria:
         self._eventos.insert(
             0,
             Evento(
-                "2026-07-29 12:00:00",
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "configuracao",
                 f"PAINEL CONFIG {chave}={valor}",
                 None,

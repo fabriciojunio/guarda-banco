@@ -6,6 +6,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+import repositorio as repo
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -143,3 +144,28 @@ def test_arredondar_nunca_fica_abaixo_do_pedido(dba, historico):
         assert valor <= limite <= max(10, valor * 1.1 + 1)
 
     confere()
+
+
+def test_painel_mostra_a_sugestao_e_aplicar_encerra(historico, conectar):
+    historico([4000, 4100, 4000], "liberado", dias=[1, 2, 3])
+    conexao = conectar()
+    conexao.autocommit = False
+    painel = repo.RepositorioPostgres(conexao)
+
+    (sugestao,) = painel.sugestoes()
+    assert (sugestao.esquema, sugestao.tabela, sugestao.comando) == ("app", "cliente", "DELETE")
+    assert (sugestao.limite_atual, sugestao.limite_sugerido) == (500, 5000)
+    assert "3 dias" in sugestao.motivo
+
+    painel.salvar_tabela(
+        "app", "cliente", True, sugestao.limite_sugerido, None, "limite seguindo o histórico", "ana"
+    )
+    assert painel.sugestoes() == []
+
+
+def test_painel_funciona_sem_a_etapa_de_analise(dba, conectar):
+    """A etapa 6 é opcional: sem ela o painel abre igual, só sem sugestões."""
+    assert dba.execute("select to_regclass('guarda.sugestao_limite')").fetchone() == (None,)
+    conexao = conectar()
+    conexao.autocommit = False
+    assert repo.RepositorioPostgres(conexao).sugestoes() == []

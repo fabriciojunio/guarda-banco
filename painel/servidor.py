@@ -148,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_tabelas()
             if caminho == "/api/eventos":
                 return self._api_eventos()
+            if caminho == "/api/sugestoes":
+                return self._json([s.__dict__ for s in self.estado.repositorio.sugestoes()])
             return self._erro(404, "Rota não encontrada.")
         except Recusado as e:
             return self._erro(e.status, str(e))
