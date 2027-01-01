@@ -70,7 +70,7 @@ BEGIN
     CREATE TABLE guarda.evento (
         id              bigint IDENTITY(1,1) PRIMARY KEY,
         ocorrido_em     datetime2(3)   NOT NULL CONSTRAINT evento_data_padrao DEFAULT SYSDATETIME(),
-        resultado       varchar(10)    NOT NULL,
+        resultado       varchar(15)    NOT NULL,
         comando         varchar(30)    NOT NULL,
         esquema         sysname        NULL,
         tabela          sysname        NULL,
@@ -90,6 +90,16 @@ BEGIN
 
     CREATE INDEX evento_ocorrido_em_ix ON guarda.evento (ocorrido_em DESC);
     CREATE INDEX evento_tabela_ix      ON guarda.evento (esquema, tabela, ocorrido_em DESC);
+END
+GO
+
+/* Instalações antigas nasceram com 10 posições, e 'configuracao' tem 12 */
+IF COL_LENGTH('guarda.evento', 'resultado') < 15
+BEGIN
+    ALTER TABLE guarda.evento DROP CONSTRAINT evento_resultado_ck;
+    ALTER TABLE guarda.evento ALTER COLUMN resultado varchar(15) NOT NULL;
+    ALTER TABLE guarda.evento ADD CONSTRAINT evento_resultado_ck
+        CHECK (resultado IN ('permitido', 'liberado', 'bloqueado', 'configuracao'));
 END
 GO
 
@@ -282,7 +292,7 @@ GO
    caso bloqueado. É o que permite saber quem tentou.
    --------------------------------------------------------------------- */
 CREATE OR ALTER PROCEDURE guarda.registrar
-    @resultado     varchar(10),
+    @resultado     varchar(15),
     @comando       varchar(30),
     @esquema       sysname       = NULL,
     @tabela        sysname       = NULL,
