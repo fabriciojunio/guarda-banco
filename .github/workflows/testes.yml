@@ -58,7 +58,7 @@ jobs:
 
       - name: instalar o guarda
         run: |
-          for etapa in 01-base 02-guardas-dml 03-guardas-ddl 04-instalador; do
+          for etapa in 01-base 02-guardas-dml 03-guardas-ddl 04-instalador 06-analise; do
             echo "::group::$etapa"
             psql -v ON_ERROR_STOP=1 -q -f "postgresql/$etapa.sql"
             echo "::endgroup::"
