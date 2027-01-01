@@ -39,6 +39,17 @@ SELECT t.TABLE_SCHEMA AS esquema,
            AND tr.EVENT_MANIPULATION IN ('DELETE', 'UPDATE')
            AND LEFT(tr.TRIGGER_NAME, 7) = 'guarda_') < 2;
 
+-- Política de tabela que não existe mais. Com ativo = 0, a próxima tabela com
+-- esse nome nasce desligada.
+CREATE OR REPLACE VIEW guarda.politica_orfa AS
+SELECT p.esquema, p.tabela, p.ativo, p.limite_delete, p.limite_update, p.observacao
+  FROM guarda.politica p
+ WHERE NOT EXISTS (SELECT 1
+                     FROM information_schema.TABLES t
+                    WHERE t.TABLE_SCHEMA = p.esquema
+                      AND t.TABLE_NAME   = p.tabela
+                      AND t.TABLE_TYPE   = 'BASE TABLE');
+
 -- Ponto cego conhecido: o MySQL não dispara trigger em ação de chave
 -- estrangeira. Tudo que estiver nesta lista sai do alcance do guard.
 CREATE OR REPLACE VIEW guarda.fks_em_cascata AS

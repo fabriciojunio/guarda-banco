@@ -105,3 +105,12 @@ def test_painel_desativa_e_reativa_de_verdade(dba, abrir):
     painel.salvar_config("limite_delete_padrao", "500", MOTIVO, "maria")
     assert [t.protegida for t in painel.tabelas()] == [True]
     assert painel.eventos()[0].usuario == "maria"
+
+
+def test_politica_de_tabela_que_nao_existe_aparece_como_orfa(dba):
+    dba.execute(
+        "insert into guarda.politica (esquema, tabela, ativo) "
+        "values ('loja', 'cliente', 1), ('loja', 'carga', 0)"
+    )
+    dba.execute("select tabela, ativo from guarda.politica_orfa")
+    assert dba.fetchall() == (("carga", 0),)
