@@ -197,6 +197,45 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
+-- Soma da transação
+--
+-- Um laço que apaga linha por linha, ou um ORM que emite um DELETE por
+-- objeto, nunca estoura o limite por comando. Por isso o guarda também
+-- soma o que a transação já fez em cada tabela.
+--
+-- A soma é por tabela, e o limite maior da própria tabela prevalece:
+-- uma tabela de log autorizada a apagar 10 mil linhas por comando não
+-- pode ser barrada por um limite geral de 5 mil.
+-- ---------------------------------------------------------------------
+create or replace function guarda.somar_na_transacao(
+    p_comando text,
+    p_tabela  oid,
+    p_linhas  bigint
+)
+returns bigint
+language plpgsql
+as $$
+declare
+    v_chave text := p_comando || p_tabela::text;
+    v_texto text := current_setting('guarda.acumulado', true);
+    v_mapa  jsonb := '{}';
+    v_total bigint;
+begin
+    -- A variável é do usuário, então só entra o que tem a forma que o
+    -- guarda escreve. Conferir aqui é mais barato do que capturar a
+    -- exceção, que abriria uma subtransação a cada comando.
+    if v_texto ~ '^\{("(DELETE|UPDATE)[0-9]+": [0-9]{1,18}(, )?)+\}$' then
+        v_mapa := v_texto::jsonb;
+    end if;
+
+    v_total := coalesce((v_mapa ->> v_chave)::bigint, 0) + p_linhas;
+    perform set_config('guarda.acumulado',
+                       (v_mapa || jsonb_build_object(v_chave, v_total))::text, true);
+    return v_total;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
 -- AFTER STATEMENT: auditoria do que passou
 -- ---------------------------------------------------------------------
 create or replace function guarda.registrar_comando()
@@ -210,6 +249,8 @@ declare
     v_nivel       bigint;
     v_linhas      bigint;
     v_limite      integer;
+    v_teto        integer;
+    v_total       bigint;
 begin
     v_nivel := guarda.ler_contador(v_nivel_chave);
     perform set_config(v_nivel_chave, greatest(v_nivel - 1, 0)::text, true);
@@ -227,6 +268,29 @@ begin
     end if;
 
     v_limite := guarda.limite(tg_table_schema, tg_table_name, tg_op);
+
+    if v_limite is not null and not guarda.esta_liberado() then
+        v_teto  := guarda.num_config('limite_transacao_padrao', 5000);
+        v_total := guarda.somar_na_transacao(tg_op, tg_relid, v_linhas);
+
+        if v_teto > 0 and v_total > greatest(v_teto, v_limite) then
+            raise warning
+                'GUARDA bloqueou % em %.%: transação soma % linhas, limite %. usuário=% app=% pid=%',
+                tg_op, tg_table_schema, tg_table_name, v_total, greatest(v_teto, v_limite),
+                session_user,
+                coalesce(current_setting('application_name', true), '?'),
+                pg_backend_pid();
+
+            raise exception
+                'GUARDA: a transação já soma % linhas de % em %.%, limite %. Bloqueado.',
+                v_total, tg_op, tg_table_schema, tg_table_name, greatest(v_teto, v_limite)
+                using
+                    errcode = 'P0001',
+                    detail  = 'Vários comandos pequenos, provavelmente um laço ou um ORM.',
+                    hint    = 'Confirme em lotes menores, ou libere de propósito com '
+                           || 'guarda.liberar(''motivo'') no início da transação.';
+        end if;
+    end if;
 
     -- Registra o que foi liberado na mão, e o que foi grande mesmo
     -- estando dentro do limite. O resto seria só ruído.

@@ -32,6 +32,10 @@ insert into guarda.config (chave, valor, descricao) values
      '500',
      'Linhas que um UPDATE pode alterar sem liberação explícita.'),
 
+    ('limite_transacao_padrao',
+     '5000',
+     'Linhas que uma transação pode apagar (ou alterar) na mesma tabela somando vários comandos pequenos. Zero desliga.'),
+
     ('registrar_acima_de',
      '100',
      'Operações permitidas acima deste número de linhas vão para guarda.evento.'),
@@ -57,7 +61,7 @@ begin
         alter table guarda.config add constraint config_valor_valido check (
             case
                 when chave in ('limite_delete_padrao', 'limite_update_padrao',
-                               'registrar_acima_de')
+                               'limite_transacao_padrao', 'registrar_acima_de')
                     then valor ~ '^[0-9]{1,9}$'
                 when chave in ('exigir_justificativa', 'proteger_ddl')
                     then valor in ('sim', 'nao')
