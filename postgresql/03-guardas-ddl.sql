@@ -16,19 +16,30 @@
 -- ---------------------------------------------------------------------
 create or replace function guarda.eh_admin()
 returns boolean
-language plpgsql
+language sql
 stable
 security definer
 set search_path = pg_catalog, guarda
 as $$
-declare
-    v_papel text := guarda.txt_config('papel_admin');
-begin
-    if v_papel is null or not exists (select 1 from pg_roles where rolname = v_papel) then
-        return false;
-    end if;
-    return pg_has_role(session_user, v_papel, 'member');
-end;
+    -- pg_has_role() responde sim para todo superusuário, mesmo fora do
+    -- papel. Como o DROP na janela errada costuma vir justamente de uma
+    -- sessão de superusuário, aqui vale só a participação declarada.
+    with recursive participa (papel) as (
+        select m.roleid
+          from pg_auth_members m
+          join pg_roles r on r.oid = m.member
+         where r.rolname = session_user
+        union
+        select m.roleid
+          from pg_auth_members m
+          join participa p on p.papel = m.member
+    )
+    select exists (
+        select 1
+          from participa p
+          join pg_roles r on r.oid = p.papel
+         where r.rolname = guarda.txt_config('papel_admin')
+    );
 $$;
 
 -- ---------------------------------------------------------------------
