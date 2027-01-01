@@ -35,6 +35,11 @@ BEGIN
     DECLARE @bloqueia  bit = CASE WHEN guarda.txt_config('proteger_ddl') = N'sim' THEN 1 ELSE 0 END;
     DECLARE @motivo_bloqueio nvarchar(400) = NULL;
 
+    /* Pela lista de ações do evento, não pelo texto: "ADD dropbox_column"
+       também tem DROP e COLUMN, nessa ordem. */
+    DECLARE @remove_coluna bit =
+        @dados.exist('/EVENT_INSTANCE/AlterTableActionList/Drop/Columns');
+
     /* 1. o próprio guarda nunca é removido por acidente */
     IF @esquema = N'guarda'
         SET @motivo_bloqueio = N'objeto do esquema guarda';
@@ -53,7 +58,7 @@ BEGIN
                        'DROP_PROCEDURE', 'DROP_FUNCTION', 'DROP_TRIGGER')
             SET @motivo_bloqueio = N'DDL destrutivo sem liberacao';
 
-        IF @evento = 'ALTER_TABLE' AND @texto LIKE '%DROP%COLUMN%'
+        IF @remove_coluna = 1
             SET @motivo_bloqueio = N'remocao de coluna sem liberacao';
     END
 
@@ -75,7 +80,7 @@ BEGIN
     /* 3. passou: fica o rastro */
     DECLARE @res varchar(10) = CASE WHEN @liberado = 1 THEN 'liberado' ELSE 'permitido' END;
 
-    IF @evento LIKE 'DROP[_]%' OR @texto LIKE '%DROP%COLUMN%' OR @texto LIKE '%ALTER%COLUMN%'
+    IF @evento LIKE 'DROP[_]%' OR @remove_coluna = 1 OR @texto LIKE '%ALTER%COLUMN%'
         EXEC guarda.registrar @res, @evento, @esquema, @objeto, NULL, NULL, @texto;
 END
 GO
