@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+# hook sem extensão: com CRLF o sh não acha o interpretador
+lint/pre-commit text eol=lf
+requisitos/dev.txt linguist-generated
