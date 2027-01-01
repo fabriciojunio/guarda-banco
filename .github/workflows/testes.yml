@@ -54,7 +54,7 @@ jobs:
           python-version: "3.12"
 
       - name: instalar o driver
-        run: python -m pip install --quiet "psycopg[binary]" pytest hypothesis
+        run: pip install --quiet --require-hashes -r requisitos/dev.txt
 
       - name: instalar o guarda
         run: |
@@ -169,7 +169,7 @@ jobs:
       - name: watchdog adota tabela criada depois da instalação
         run: |
           set -e
-          python -m pip install --quiet PyMySQL
+          pip install --quiet --require-hashes -r requisitos/dev.txt
 
           M="docker exec -i guardamysql mysql -uroot -proot"
           $M -e "CREATE DATABASE IF NOT EXISTS loja;
@@ -228,7 +228,7 @@ jobs:
         env:
           GUARDA_MYSQL_DSN: "host=127.0.0.1 port=3306 user=root password=root dbname=guarda"
         run: |
-          python -m pip install --quiet "PyMySQL[rsa]" pytest
+          pip install --quiet --require-hashes -r requisitos/dev.txt
           python -m pytest testes/mysql
 
   sqlserver:
@@ -297,6 +297,6 @@ jobs:
 
       - name: ataques contra o banco
         run: |
-          python -m pip install --quiet pyodbc pytest
+          pip install --quiet --require-hashes -r requisitos/dev.txt
           export GUARDA_SQLSERVER_DSN="Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1;Database=loja;UID=sa;PWD=$SENHA;TrustServerCertificate=yes"
           python -m pytest testes/sqlserver

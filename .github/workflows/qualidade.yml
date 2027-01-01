@@ -1,0 +1,50 @@
+name: qualidade
+
+on:
+  push:
+    branches: ["produção", "homologação"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qualidade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requisitos/dev.txt
+      - name: instalar com hash conferido
+        run: pip install --require-hashes -r requisitos/dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - name: testes com cobertura
+        env:
+          GUARDA_DSN: "host=127.0.0.1 port=5432 dbname=postgres user=postgres password=postgres"
+        run: pytest testes lint --cov --cov-report=term

@@ -112,3 +112,28 @@ def test_texto_que_parece_sql_e_so_texto(dba, painel):
     painel.salvar_tabela("app", "cliente", True, 10, None, veneno, veneno)
     evento = painel.eventos()[0]
     assert (evento.justificativa, evento.usuario) == (veneno, veneno)
+
+
+def test_botao_da_tela_muda_o_que_o_banco_faz(clientes, painel):
+    salvar(painel, ativo=False)
+    assert clientes.execute("delete from app.cliente where id <= 600").rowcount == 600
+    salvar(painel, ativo=True)
+    with pytest.raises(Exception, match="GUARDA"):
+        clientes.execute("delete from app.cliente")
+
+
+def test_limite_global_vale_ate_a_tabela_ter_o_proprio(clientes, painel):
+    painel.salvar_config("limite_delete_padrao", "20", MOTIVO, "maria")
+    with pytest.raises(Exception, match="GUARDA"):
+        clientes.execute("delete from app.cliente where id <= 21")
+    salvar(painel, limite=30)
+    assert clientes.execute("delete from app.cliente where id <= 21").rowcount == 21
+
+
+def test_toda_mudanca_diz_quem_e_por_que(painel):
+    salvar(painel, ativo=False)
+    painel.salvar_config("proteger_ddl", "nao", MOTIVO, "joão")
+    assert [(e.comando, e.usuario, e.justificativa) for e in painel.eventos()] == [
+        ("PAINEL CONFIG proteger_ddl=nao", "joão", MOTIVO),
+        ("PAINEL DESATIVOU", "maria", MOTIVO),
+    ]

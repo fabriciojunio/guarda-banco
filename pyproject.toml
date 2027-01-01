@@ -9,9 +9,9 @@ requires-python = ">=3.10"
 
 [project.optional-dependencies]
 postgresql = ["psycopg[binary]>=3.2"]
-mysql = ["PyMySQL>=1.1"]
+mysql = ["PyMySQL[rsa]>=1.1"]
 sqlserver = ["pyodbc>=5.1"]
-dev = ["guarda-banco[postgresql]", "pytest>=8", "pytest-cov>=5", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11"]
+dev = ["guarda-banco[postgresql,mysql,sqlserver]", "pytest>=8", "pytest-cov>=5", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11"]
 
 [project.urls]
 "Repositório" = "https://github.com/fabriciojunio/guarda-banco"
@@ -42,3 +42,12 @@ warn_unused_ignores = true
 # drivers opcionais: só o do banco em uso precisa estar instalado
 module = ["psycopg.*", "pymysql.*", "pyodbc.*"]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+branch = true
+source = ["painel", "lint", "ferramentas"]
+omit = ["*/test_*.py", "ferramentas/testar.py", "ferramentas/medir_custo.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:"]
