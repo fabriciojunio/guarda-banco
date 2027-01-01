@@ -34,6 +34,30 @@ def test_escrita_vinda_de_outra_origem_e_recusada(painel):
     assert painel.tabela("cliente").ativo
 
 
+def test_formulario_simples_nao_passa_por_json(painel):
+    """text/plain não dispara a consulta prévia do navegador."""
+    resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=False), Content_Type="text/plain")
+    assert resposta.status == 415
+    assert painel.tabela("cliente").ativo
+
+
+@pytest.mark.parametrize("corpo", [b"[]", b'"texto"', b"42", b"null", b"\xff\xfe", b"{"])
+def test_corpo_que_nao_e_objeto_da_400(painel, corpo):
+    assert painel.pedir("POST", "/api/tabela", corpo).status == 400
+
+
+@pytest.mark.parametrize("tamanho", ["abc", "-1", "1e3", "+5"])
+def test_content_length_torto_da_400(painel, tamanho):
+    resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=False), Content_Length=tamanho)
+    assert resposta.status == 400
+    assert painel.tabela("cliente").ativo
+
+
+def test_corpo_gigante_e_recusado_sem_ser_lido(painel):
+    resposta = painel.pedir("POST", "/api/tabela", b"{}", Content_Length="99999999999")
+    assert resposta.status == 413
+
+
 def test_token_com_acento_e_recusado_sem_derrubar_o_pedido(painel):
     resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=False), X_Guarda_Token="ção")
     assert resposta.status == 403

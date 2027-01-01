@@ -84,15 +84,21 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"erro": mensagem}, status)
 
     def _corpo(self) -> dict:
-        tamanho = int(self.headers.get("Content-Length") or 0)
-        if tamanho <= 0:
-            return {}
+        if self.headers.get_content_type() != "application/json":
+            raise Recusado(415, "O painel só aceita application/json.")
+        declarado = self.headers.get("Content-Length", "")
+        if not (declarado.isascii() and declarado.isdigit()):
+            raise repo.ErroDeUso("Content-Length ausente ou inválido.")
+        tamanho = int(declarado)
         if tamanho > TAMANHO_MAXIMO_CORPO:
-            raise repo.ErroDeUso("Corpo da requisição grande demais.")
+            raise Recusado(413, "Corpo da requisição grande demais.")
         try:
-            return json.loads(self.rfile.read(tamanho).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            corpo = json.loads(self.rfile.read(tamanho).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             raise repo.ErroDeUso("Corpo da requisição não é JSON válido.") from None
+        if not isinstance(corpo, dict):
+            raise repo.ErroDeUso("Corpo da requisição precisa ser um objeto JSON.")
+        return corpo
 
     def _conferir_host(self) -> None:
         """Só atende por nome conhecido, senão DNS rebinding lê o painel.
