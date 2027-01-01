@@ -27,14 +27,13 @@ def barrado(cur, sql: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "nome", ["com.ponto", "com`crase", "aspas'simples", "x`; drop table loja.cliente; -- x", "100%s"]
+    "nome",
+    ["com.ponto", "com`crase", "aspas'simples", "x`; drop table loja.cliente; -- x", "100%s"],
 )
 def test_tabela_de_nome_hostil_e_adotada_sem_rodar_o_nome(dba, abrir, nome):
     alvo = "`" + nome.replace("`", "``") + "`"
     dba.execute(f"create table loja.{alvo} (id int primary key)")
-    dba.execute(
-        f"insert into loja.{alvo} select id from loja.cliente".replace("%", "%%"), ()
-    )
+    dba.execute(f"insert into loja.{alvo} select id from loja.cliente".replace("%", "%%"), ())
     adotar(abrir)
     assert um(dba, "select count(*) from loja.cliente") == 1000
     barrado(dba, f"delete from loja.{alvo} where id > 0")

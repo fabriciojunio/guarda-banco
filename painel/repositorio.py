@@ -340,8 +340,7 @@ class RepositorioPostgres(RepositorioSQL):
             import psycopg
         except ImportError as e:
             raise ErroDeUso(
-                "Driver do PostgreSQL não encontrado. Instale com: "
-                "pip install 'psycopg[binary]'"
+                "Driver do PostgreSQL não encontrado. Instale com: pip install 'psycopg[binary]'"
             ) from e
         return cls(psycopg.connect(dsn, autocommit=False))
 
@@ -415,9 +414,7 @@ class RepositorioMySQL(RepositorioSQL):
             raise ErroDeUso(
                 "Driver do MySQL não encontrado. Instale com: pip install PyMySQL"
             ) from e
-        partes = dict(
-            p.split("=", 1) for p in dsn.split() if "=" in p
-        )
+        partes = dict(p.split("=", 1) for p in dsn.split() if "=" in p)
         return cls(
             pymysql.connect(
                 host=partes.get("host", "127.0.0.1"),
@@ -532,8 +529,16 @@ class RepositorioMemoria:
             Tabela("public", "cliente", True, True, None, None, 184_320, None),
             Tabela("public", "pedido", True, True, 2000, 500, 951_004, "tabela quente"),
             Tabela("public", "item_pedido", True, True, None, None, 3_402_881, None),
-            Tabela("public", "log_acesso", True, False, 10000, None, 48_120_004,
-                   "expurgo diario em lotes, OS-4821"),
+            Tabela(
+                "public",
+                "log_acesso",
+                True,
+                False,
+                10000,
+                None,
+                48_120_004,
+                "expurgo diario em lotes, OS-4821",
+            ),
             Tabela("public", "staging_importacao", False, True, None, None, 0, None),
         ]
     )
@@ -556,18 +561,34 @@ class RepositorioMemoria:
         for i, t in enumerate(self._tabelas):
             if t.esquema == esquema and t.tabela == tabela:
                 self._tabelas[i] = Tabela(
-                    esquema, tabela, t.instalada, ativo,
-                    limite_delete, limite_update, t.linhas_estimadas, motivo,
+                    esquema,
+                    tabela,
+                    t.instalada,
+                    ativo,
+                    limite_delete,
+                    limite_update,
+                    t.linhas_estimadas,
+                    motivo,
                 )
                 break
         else:
             raise ErroDeUso(f"Tabela {esquema}.{tabela} não existe.")
 
-        self._eventos.insert(0, Evento(
-            "2026-07-29 12:00:00", "configuracao",
-            "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU",
-            esquema, tabela, None, limite_delete, motivo, quem, "guarda-painel",
-        ))
+        self._eventos.insert(
+            0,
+            Evento(
+                "2026-07-29 12:00:00",
+                "configuracao",
+                "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU",
+                esquema,
+                tabela,
+                None,
+                limite_delete,
+                motivo,
+                quem,
+                "guarda-painel",
+            ),
+        )
 
     def salvar_config(self, chave, valor, motivo, quem):
         motivo = validar_motivo(motivo)
@@ -575,10 +596,21 @@ class RepositorioMemoria:
         if chave not in self._config:
             raise ErroDeUso(f"Chave '{chave}' não existe em guarda.config.")
         self._config[chave] = valor
-        self._eventos.insert(0, Evento(
-            "2026-07-29 12:00:00", "configuracao", f"PAINEL CONFIG {chave}={valor}",
-            None, None, None, None, motivo, quem, "guarda-painel",
-        ))
+        self._eventos.insert(
+            0,
+            Evento(
+                "2026-07-29 12:00:00",
+                "configuracao",
+                f"PAINEL CONFIG {chave}={valor}",
+                None,
+                None,
+                None,
+                None,
+                motivo,
+                quem,
+                "guarda-painel",
+            ),
+        )
 
     def fechar(self) -> None:
         pass

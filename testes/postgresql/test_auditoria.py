@@ -5,9 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
-from psycopg import Connection
-
 from conftest import USUARIO_COMUM
+from psycopg import Connection
 
 MOTIVO = "expurgo de teste, chamado 4821"
 

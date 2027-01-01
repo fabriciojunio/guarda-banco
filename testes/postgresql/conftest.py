@@ -39,9 +39,7 @@ def _conectar(banco: str, usuario: str | None = None) -> Connection:
     dsn = make_conninfo(_dsn(), dbname=banco)
     conexao = psycopg.connect(dsn, autocommit=True)
     if usuario:
-        conexao.execute(
-            sql.SQL("set session authorization {}").format(sql.Identifier(usuario))
-        )
+        conexao.execute(sql.SQL("set session authorization {}").format(sql.Identifier(usuario)))
     return conexao
 
 

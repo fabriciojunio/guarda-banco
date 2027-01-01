@@ -72,5 +72,3 @@ def comum(dba, abrir) -> pyodbc.Connection:
     conexao = abrir()
     conexao.execute(f"execute as user = '{USUARIO}'")
     return conexao
-
-

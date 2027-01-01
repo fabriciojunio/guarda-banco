@@ -76,7 +76,9 @@ def test_religa_so_a_protecao_e_nao_a_trigger_dos_outros(dba, comum, vigia):
 
 
 @pytest.mark.parametrize("acao", ["disable", "enable replica"])
-@pytest.mark.parametrize("trigger", ["guarda_conta_delete", "guarda_conta_update", "guarda_ini_delete"])
+@pytest.mark.parametrize(
+    "trigger", ["guarda_conta_delete", "guarda_conta_update", "guarda_ini_delete"]
+)
 def test_uma_trigger_a_menos_ja_aparece_sem_protecao(dba, vigia, acao, trigger):
     desligar(dba, f"alter table app.cliente {acao} trigger {trigger}")
     assert dba.execute("select tabela from guarda.sem_protecao").fetchall() == [("cliente",)]

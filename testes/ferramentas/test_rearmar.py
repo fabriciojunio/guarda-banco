@@ -45,7 +45,9 @@ def corrigir(vigia, *achados):
 
 
 def test_mysql_dobra_a_crase_do_nome():
-    comandos = corrigir(VigiaMySQL, Achado("tabela sem trigger", ("loja", "x`; DROP USER root; -- "), ""))
+    comandos = corrigir(
+        VigiaMySQL, Achado("tabela sem trigger", ("loja", "x`; DROP USER root; -- "), "")
+    )
     assert len(comandos) == 4
     for comando, _ in comandos:
         assert "x``; DROP USER root; -- " in comando

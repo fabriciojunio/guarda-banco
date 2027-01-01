@@ -53,8 +53,7 @@ class TestIntegracaoPostgres(unittest.TestCase):
                 "(id integer primary key, valor numeric(10,2) default 10)"
             )
             cur.execute(
-                f"insert into {ESQUEMA}.{TABELA} (id) "
-                f"select g from generate_series(1, {LINHAS}) g"
+                f"insert into {ESQUEMA}.{TABELA} (id) select g from generate_series(1, {LINHAS}) g"
             )
             cur.execute("select guarda.instalar(%s, %s)", (ESQUEMA, TABELA))
             cur.execute(
@@ -105,8 +104,7 @@ class TestIntegracaoPostgres(unittest.TestCase):
 
     def _politica(self) -> repo.Tabela:
         return next(
-            t for t in self.repositorio.tabelas()
-            if t.esquema == ESQUEMA and t.tabela == TABELA
+            t for t in self.repositorio.tabelas() if t.esquema == ESQUEMA and t.tabela == TABELA
         )
 
     # -- leitura ----------------------------------------------------------
@@ -135,9 +133,13 @@ class TestIntegracaoPostgres(unittest.TestCase):
 
         # 2. o painel desativa
         self.repositorio.salvar_tabela(
-            esquema=ESQUEMA, tabela=TABELA, ativo=False,
-            limite_delete=LIMITE, limite_update=LIMITE,
-            motivo="carga noturna de movimento, OS-4821", quem="teste-integracao",
+            esquema=ESQUEMA,
+            tabela=TABELA,
+            ativo=False,
+            limite_delete=LIMITE,
+            limite_update=LIMITE,
+            motivo="carga noturna de movimento, OS-4821",
+            quem="teste-integracao",
         )
         self.assertFalse(self._politica().ativo)
 
@@ -149,9 +151,13 @@ class TestIntegracaoPostgres(unittest.TestCase):
 
         # 4. o painel reativa
         self.repositorio.salvar_tabela(
-            esquema=ESQUEMA, tabela=TABELA, ativo=True,
-            limite_delete=LIMITE, limite_update=LIMITE,
-            motivo="carga terminou, proteção de volta OS-4821", quem="teste-integracao",
+            esquema=ESQUEMA,
+            tabela=TABELA,
+            ativo=True,
+            limite_delete=LIMITE,
+            limite_update=LIMITE,
+            motivo="carga terminou, proteção de volta OS-4821",
+            quem="teste-integracao",
         )
         self.assertTrue(self._politica().ativo)
 
@@ -163,9 +169,13 @@ class TestIntegracaoPostgres(unittest.TestCase):
 
     def test_toda_mudanca_fica_na_auditoria(self):
         self.repositorio.salvar_tabela(
-            esquema=ESQUEMA, tabela=TABELA, ativo=False,
-            limite_delete=LIMITE, limite_update=LIMITE,
-            motivo="conferindo a trilha de auditoria, OS-4900", quem="fulano",
+            esquema=ESQUEMA,
+            tabela=TABELA,
+            ativo=False,
+            limite_delete=LIMITE,
+            limite_update=LIMITE,
+            motivo="conferindo a trilha de auditoria, OS-4900",
+            quem="fulano",
         )
         try:
             evento = self.repositorio.eventos(5)[0]
@@ -177,25 +187,37 @@ class TestIntegracaoPostgres(unittest.TestCase):
             self.assertEqual(evento.aplicacao, "guarda-painel")
         finally:
             self.repositorio.salvar_tabela(
-                esquema=ESQUEMA, tabela=TABELA, ativo=True,
-                limite_delete=LIMITE, limite_update=LIMITE,
-                motivo="restaurando estado do teste, OS-4900", quem="fulano",
+                esquema=ESQUEMA,
+                tabela=TABELA,
+                ativo=True,
+                limite_delete=LIMITE,
+                limite_update=LIMITE,
+                motivo="restaurando estado do teste, OS-4900",
+                quem="fulano",
             )
 
     def test_motivo_curto_nao_chega_no_banco(self):
         with self.assertRaises(repo.ErroDeUso):
             self.repositorio.salvar_tabela(
-                esquema=ESQUEMA, tabela=TABELA, ativo=False,
-                limite_delete=None, limite_update=None,
-                motivo="agora", quem="teste",
+                esquema=ESQUEMA,
+                tabela=TABELA,
+                ativo=False,
+                limite_delete=None,
+                limite_update=None,
+                motivo="agora",
+                quem="teste",
             )
         self.assertTrue(self._politica().ativo, "nada deveria ter mudado")
 
     def test_limite_por_tabela_vale_mais_que_o_global(self):
         self.repositorio.salvar_tabela(
-            esquema=ESQUEMA, tabela=TABELA, ativo=True,
-            limite_delete=LINHAS + 1000, limite_update=LIMITE,
-            motivo="subindo limite para conferir precedencia", quem="teste",
+            esquema=ESQUEMA,
+            tabela=TABELA,
+            ativo=True,
+            limite_delete=LINHAS + 1000,
+            limite_update=LIMITE,
+            motivo="subindo limite para conferir precedencia",
+            quem="teste",
         )
         try:
             self.assertTrue(
@@ -204,23 +226,31 @@ class TestIntegracaoPostgres(unittest.TestCase):
             )
         finally:
             self.repositorio.salvar_tabela(
-                esquema=ESQUEMA, tabela=TABELA, ativo=True,
-                limite_delete=LIMITE, limite_update=LIMITE,
-                motivo="devolvendo o limite original do teste", quem="teste",
+                esquema=ESQUEMA,
+                tabela=TABELA,
+                ativo=True,
+                limite_delete=LIMITE,
+                limite_update=LIMITE,
+                motivo="devolvendo o limite original do teste",
+                quem="teste",
             )
 
     def test_config_global_muda_de_verdade(self):
         original = self.repositorio.config()["registrar_acima_de"]
         try:
             self.repositorio.salvar_config(
-                "registrar_acima_de", "250",
-                "ajuste de ruido na auditoria, OS-4900", "teste",
+                "registrar_acima_de",
+                "250",
+                "ajuste de ruido na auditoria, OS-4900",
+                "teste",
             )
             self.assertEqual(self.repositorio.config()["registrar_acima_de"], "250")
         finally:
             self.repositorio.salvar_config(
-                "registrar_acima_de", original,
-                "devolvendo o valor original do teste", "teste",
+                "registrar_acima_de",
+                original,
+                "devolvendo o valor original do teste",
+                "teste",
             )
 
 
@@ -301,12 +331,8 @@ class TestWatchdog(unittest.TestCase):
     def _derrubar_protecao(self):
         with self.conexao.cursor() as cur:
             cur.execute("select guarda.manutencao()")
-            cur.execute(
-                f"drop trigger guarda_conta_delete on {ESQUEMA}_wd.{TABELA}"
-            )
-            cur.execute(
-                f"drop trigger guarda_ini_delete on {ESQUEMA}_wd.{TABELA}"
-            )
+            cur.execute(f"drop trigger guarda_conta_delete on {ESQUEMA}_wd.{TABELA}")
+            cur.execute(f"drop trigger guarda_ini_delete on {ESQUEMA}_wd.{TABELA}")
         self.conexao.commit()
 
     def _delete_grande_passa(self) -> bool:
@@ -332,8 +358,7 @@ class TestWatchdog(unittest.TestCase):
         self.assertFalse(self._delete_grande_passa(), "deveria estar protegida")
 
         self._derrubar_protecao()
-        self.assertTrue(self._delete_grande_passa(),
-                        "sem trigger, o DELETE grande deveria passar")
+        self.assertTrue(self._delete_grande_passa(), "sem trigger, o DELETE grande deveria passar")
 
         vigia, repositorio = self._vigia()
         try:
@@ -345,18 +370,17 @@ class TestWatchdog(unittest.TestCase):
         finally:
             repositorio.fechar()
 
-        self.assertFalse(self._delete_grande_passa(),
-                         "depois do rearme o DELETE grande tem que voltar a ser bloqueado")
+        self.assertFalse(
+            self._delete_grande_passa(),
+            "depois do rearme o DELETE grande tem que voltar a ser bloqueado",
+        )
 
     def test_modo_conferir_nao_altera_nada(self):
         self._derrubar_protecao()
         try:
-            codigo = self.rearmar.main(
-                ["--engine", "postgresql", "--dsn", DSN, "--conferir"]
-            )
+            codigo = self.rearmar.main(["--engine", "postgresql", "--dsn", DSN, "--conferir"])
             self.assertEqual(codigo, 1, "achou problema, entao sai com 1")
-            self.assertTrue(self._delete_grande_passa(),
-                            "--conferir nao pode ter consertado")
+            self.assertTrue(self._delete_grande_passa(), "--conferir nao pode ter consertado")
         finally:
             self.rearmar.main(["--engine", "postgresql", "--dsn", DSN, "--silencioso"])
 
@@ -364,33 +388,43 @@ class TestWatchdog(unittest.TestCase):
         repositorio = self.rearmar.repo.RepositorioPostgres.conectar(DSN)
         try:
             repositorio.salvar_tabela(
-                esquema=f"{ESQUEMA}_wd", tabela=TABELA, ativo=False,
-                limite_delete=None, limite_update=None,
-                motivo="carga noturna, desligado de proposito OS-5000", quem="gestor",
+                esquema=f"{ESQUEMA}_wd",
+                tabela=TABELA,
+                ativo=False,
+                limite_delete=None,
+                limite_update=None,
+                motivo="carga noturna, desligado de proposito OS-5000",
+                quem="gestor",
             )
 
-            self.assertTrue(self._delete_grande_passa(),
-                            "desligado pelo painel, o DELETE grande passa")
+            self.assertTrue(
+                self._delete_grande_passa(), "desligado pelo painel, o DELETE grande passa"
+            )
 
             codigo = self.rearmar.main(["--engine", "postgresql", "--dsn", DSN])
             self.assertEqual(codigo, 0, "nao ha buraco: a trigger continua instalada")
 
-            alvo = next(t for t in repositorio.tabelas()
-                        if t.esquema == f"{ESQUEMA}_wd" and t.tabela == TABELA)
+            alvo = next(
+                t
+                for t in repositorio.tabelas()
+                if t.esquema == f"{ESQUEMA}_wd" and t.tabela == TABELA
+            )
             self.assertFalse(alvo.ativo, "o watchdog nao pode religar sozinho")
             self.assertTrue(alvo.instalada, "a trigger tem que continuar instalada")
         finally:
             repositorio.salvar_tabela(
-                esquema=f"{ESQUEMA}_wd", tabela=TABELA, ativo=True,
-                limite_delete=None, limite_update=None,
-                motivo="devolvendo o estado do teste automatizado", quem="teste",
+                esquema=f"{ESQUEMA}_wd",
+                tabela=TABELA,
+                ativo=True,
+                limite_delete=None,
+                limite_update=None,
+                motivo="devolvendo o estado do teste automatizado",
+                quem="teste",
             )
             repositorio.fechar()
 
     def test_saida_zero_quando_esta_tudo_certo(self):
-        codigo = self.rearmar.main(
-            ["--engine", "postgresql", "--dsn", DSN, "--silencioso"]
-        )
+        codigo = self.rearmar.main(["--engine", "postgresql", "--dsn", DSN, "--silencioso"])
         self.assertEqual(codigo, 0)
 
     def test_registra_na_auditoria_o_que_consertou(self):
@@ -399,17 +433,16 @@ class TestWatchdog(unittest.TestCase):
         self._derrubar_protecao()
         self.rearmar.main(["--engine", "postgresql", "--dsn", DSN, "--silencioso"])
 
-        with self.psycopg.connect(DSN) as conexao:
-            with conexao.cursor() as cur:
-                cur.execute(
-                    """
+        with self.psycopg.connect(DSN) as conexao, conexao.cursor() as cur:
+            cur.execute(
+                """
                     select comando, justificativa, aplicacao
                       from guarda.evento
                      where aplicacao = 'guarda-rearmar'
                      order by id desc limit 1
                     """
-                )
-                linha = cur.fetchone()
+            )
+            linha = cur.fetchone()
 
         self.assertIsNotNone(linha, "o watchdog tem que deixar rastro")
         self.assertEqual(linha[0], "WATCHDOG CORRIGIU")

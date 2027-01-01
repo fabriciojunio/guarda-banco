@@ -31,8 +31,7 @@ class TestValidacoes(unittest.TestCase):
             repo.validar_motivo("   oi    ")
 
     def test_motivo_bom_volta_limpo(self):
-        self.assertEqual(repo.validar_motivo("  expurgo LGPD OS-4821  "),
-                         "expurgo LGPD OS-4821")
+        self.assertEqual(repo.validar_motivo("  expurgo LGPD OS-4821  "), "expurgo LGPD OS-4821")
 
     def test_limite_vazio_vira_none(self):
         self.assertIsNone(repo.validar_limite(None, "x"))
@@ -59,8 +58,9 @@ class TestRepositorioMemoria(unittest.TestCase):
         self.r = repo.RepositorioMemoria()
 
     def test_desativar_registra_evento_com_motivo(self):
-        self.r.salvar_tabela("public", "cliente", False, None, None,
-                             "carga mensal, OS-4821", "maria")
+        self.r.salvar_tabela(
+            "public", "cliente", False, None, None, "carga mensal, OS-4821", "maria"
+        )
         tabela = next(t for t in self.r.tabelas() if t.tabela == "cliente")
         self.assertFalse(tabela.ativo)
 
@@ -72,8 +72,9 @@ class TestRepositorioMemoria(unittest.TestCase):
 
     def test_tabela_inexistente_da_erro(self):
         with self.assertRaises(repo.ErroDeUso):
-            self.r.salvar_tabela("public", "nao_existe", False, None, None,
-                                 "motivo suficientemente longo", "maria")
+            self.r.salvar_tabela(
+                "public", "nao_existe", False, None, None, "motivo suficientemente longo", "maria"
+            )
 
     def test_chave_de_config_fora_da_lista_e_recusada(self):
         with self.assertRaises(repo.ErroDeUso) as ctx:
@@ -86,12 +87,14 @@ class TestRepositorioMemoria(unittest.TestCase):
 
     def test_config_de_limite_recusa_texto(self):
         with self.assertRaises(repo.ErroDeUso):
-            self.r.salvar_config("limite_delete_padrao", "muitas",
-                                 "motivo suficiente aqui", "maria")
+            self.r.salvar_config(
+                "limite_delete_padrao", "muitas", "motivo suficiente aqui", "maria"
+            )
 
     def test_config_valida_altera_e_audita(self):
-        self.r.salvar_config("limite_delete_padrao", "1000",
-                             "volume da tabela de log subiu, OS-4900", "maria")
+        self.r.salvar_config(
+            "limite_delete_padrao", "1000", "volume da tabela de log subiu, OS-4900", "maria"
+        )
         self.assertEqual(self.r.config()["limite_delete_padrao"], "1000")
         self.assertIn("limite_delete_padrao=1000", self.r.eventos()[0].comando)
 
@@ -194,24 +197,42 @@ class TestLeitura(BaseHTTP):
 
 class TestEscrita(BaseHTTP):
     def test_sem_token_recusa(self):
-        status, corpo = self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": False,
-            "motivo": "motivo suficientemente longo",
-        })
+        status, corpo = self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": False,
+                "motivo": "motivo suficientemente longo",
+            },
+        )
         self.assertEqual(status, 403)
         self.assertIn("Token", corpo["erro"])
 
     def test_token_errado_recusa(self):
-        status, _ = self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": False,
-            "motivo": "motivo suficientemente longo",
-        }, token="token-falso")
+        status, _ = self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": False,
+                "motivo": "motivo suficientemente longo",
+            },
+            token="token-falso",
+        )
         self.assertEqual(status, 403)
 
     def test_motivo_curto_recusa(self):
-        status, corpo = self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": False, "motivo": "urgente",
-        }, token=self.token)
+        status, corpo = self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": False,
+                "motivo": "urgente",
+            },
+            token=self.token,
+        )
         self.assertEqual(status, 400)
         self.assertIn("15 caracteres", corpo["erro"])
 
@@ -221,11 +242,18 @@ class TestEscrita(BaseHTTP):
         self.assertIn("obrigatório", corpo["erro"])
 
     def test_desativar_funciona_e_aparece_no_estado(self):
-        status, corpo = self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": False,
-            "limite_delete": None, "limite_update": None,
-            "motivo": "carga mensal de clientes, OS-4821",
-        }, token=self.token)
+        status, corpo = self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": False,
+                "limite_delete": None,
+                "limite_update": None,
+                "motivo": "carga mensal de clientes, OS-4821",
+            },
+            token=self.token,
+        )
         self.assertEqual(status, 200)
         self.assertTrue(corpo["ok"])
 
@@ -239,39 +267,64 @@ class TestEscrita(BaseHTTP):
         self.assertEqual(evento["usuario"], "teste")
 
     def test_reativar_funciona(self):
-        self.post("/api/tabela", {
-            "esquema": "public", "tabela": "log_acesso", "ativo": True,
-            "motivo": "expurgo terminou, proteção de volta",
-        }, token=self.token)
+        self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "log_acesso",
+                "ativo": True,
+                "motivo": "expurgo terminou, proteção de volta",
+            },
+            token=self.token,
+        )
         _, texto, _ = self.get("/api/estado")
         self.assertEqual(json.loads(texto)["resumo"]["desativadas"], 0)
 
     def test_limite_negativo_recusa(self):
-        status, corpo = self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": True,
-            "limite_delete": -5, "motivo": "motivo suficientemente longo",
-        }, token=self.token)
+        status, corpo = self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": True,
+                "limite_delete": -5,
+                "motivo": "motivo suficientemente longo",
+            },
+            token=self.token,
+        )
         self.assertEqual(status, 400)
         self.assertIn("negativo", corpo["erro"])
 
     def test_config_protegida_recusa(self):
-        status, _ = self.post("/api/config", {
-            "chave": "papel_admin", "valor": "root", "motivo": "motivo suficiente aqui",
-        }, token=self.token)
+        status, _ = self.post(
+            "/api/config",
+            {
+                "chave": "papel_admin",
+                "valor": "root",
+                "motivo": "motivo suficiente aqui",
+            },
+            token=self.token,
+        )
         self.assertEqual(status, 400)
 
     def test_config_valida_aplica(self):
-        status, _ = self.post("/api/config", {
-            "chave": "limite_delete_padrao", "valor": "1500",
-            "motivo": "volume das tabelas de log subiu, OS-4900",
-        }, token=self.token)
+        status, _ = self.post(
+            "/api/config",
+            {
+                "chave": "limite_delete_padrao",
+                "valor": "1500",
+                "motivo": "volume das tabelas de log subiu, OS-4900",
+            },
+            token=self.token,
+        )
         self.assertEqual(status, 200)
         _, texto, _ = self.get("/api/estado")
         self.assertEqual(json.loads(texto)["config"]["limite_delete_padrao"], "1500")
 
     def test_corpo_invalido_da_400(self):
         pedido = urllib.request.Request(
-            self.url("/api/tabela"), data="isso não é json".encode("utf-8"),
+            self.url("/api/tabela"),
+            data="isso não é json".encode(),
             headers={"Content-Type": "application/json", "X-Guarda-Token": self.token},
             method="POST",
         )
@@ -288,18 +341,30 @@ class TestSomenteLeitura(BaseHTTP):
         self.assertTrue(json.loads(corpo)["somente_leitura"])
 
     def test_qualquer_escrita_e_recusada(self):
-        status, corpo = self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": False,
-            "motivo": "motivo suficientemente longo",
-        }, token=self.token)
+        status, corpo = self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": False,
+                "motivo": "motivo suficientemente longo",
+            },
+            token=self.token,
+        )
         self.assertEqual(status, 403)
         self.assertIn("somente leitura", corpo["erro"])
 
     def test_nada_mudou_no_repositorio(self):
-        self.post("/api/tabela", {
-            "esquema": "public", "tabela": "cliente", "ativo": False,
-            "motivo": "motivo suficientemente longo",
-        }, token=self.token)
+        self.post(
+            "/api/tabela",
+            {
+                "esquema": "public",
+                "tabela": "cliente",
+                "ativo": False,
+                "motivo": "motivo suficientemente longo",
+            },
+            token=self.token,
+        )
         tabela = next(t for t in self.repositorio.tabelas() if t.tabela == "cliente")
         self.assertTrue(tabela.ativo)
 

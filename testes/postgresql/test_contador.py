@@ -42,8 +42,7 @@ def test_contador_negativo_dentro_de_gatilho_tambem_nao_fura(comum: Connection) 
            end $$"""
     )
     comum.execute(
-        "create trigger t after insert on app.gatilho "
-        "for each row execute function app.limpar()"
+        "create trigger t after insert on app.gatilho for each row execute function app.limpar()"
     )
     with pytest.raises(RaiseException):
         comum.execute("insert into app.gatilho values (1)")

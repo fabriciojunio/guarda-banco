@@ -49,8 +49,7 @@ def test_politica_trocada_vale_ja_no_comando_seguinte(
 ) -> None:
     clientes.execute("delete from app.cliente where id = 1")
     dba.execute(
-        "insert into guarda.politica (esquema, tabela, limite_delete) "
-        "values ('app', 'cliente', 3)"
+        "insert into guarda.politica (esquema, tabela, limite_delete) values ('app', 'cliente', 3)"
     )
     with pytest.raises(RaiseException, match="passou de 3 linhas"):
         clientes.execute("delete from app.cliente where id <= 10")

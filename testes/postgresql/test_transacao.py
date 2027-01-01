@@ -84,9 +84,7 @@ def test_comando_desfeito_em_savepoint_nao_conta(clientes: Connection, dba: Conn
 
 
 @pytest.mark.parametrize("lixo", ["abc", "-99999", "1.5", ""])
-def test_soma_forjada_nao_quebra_nem_fura(
-    clientes: Connection, dba: Connection, lixo: str
-) -> None:
+def test_soma_forjada_nao_quebra_nem_fura(clientes: Connection, dba: Connection, lixo: str) -> None:
     limite(dba, 600)
     oid = clientes.execute("select 'app.cliente'::regclass::oid").fetchone()
     assert oid is not None

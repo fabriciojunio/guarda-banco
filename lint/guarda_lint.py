@@ -337,8 +337,11 @@ def r_fk_checks_desligado(cmd: str, cru: str = "") -> str | None:
 def r_tipo_reduzido(cmd: str, cru: str = "") -> str | None:
     if not re.match(r"^alter\s+table\b", cmd):
         return None
-    if re.search(r"\b(alter|modify)\s+(column\s+)?[`\"\w]+\s+(type\s+)?"
-                 r"(varchar|char|nvarchar|numeric|decimal)\s*\(", cmd):
+    if re.search(
+        r"\b(alter|modify)\s+(column\s+)?[`\"\w]+\s+(type\s+)?"
+        r"(varchar|char|nvarchar|numeric|decimal)\s*\(",
+        cmd,
+    ):
         return (
             "Alteração de tipo com tamanho: se o novo tamanho for menor, "
             "o banco corta ou recusa os dados existentes. Confira o maior valor atual."
@@ -388,9 +391,10 @@ def analisar(texto: str, nome_arquivo: str = "<texto>") -> list[Achado]:
     ignorados = ignorados_por_linha(texto)
     achados: list[Achado] = []
 
-    tem_transacao = re.search(
-        r"^\s*(begin|start\s+transaction)\b", limpo, re.IGNORECASE | re.MULTILINE
-    ) is not None
+    tem_transacao = (
+        re.search(r"^\s*(begin|start\s+transaction)\b", limpo, re.IGNORECASE | re.MULTILINE)
+        is not None
+    )
 
     houve_ddl_destrutivo = False
 
@@ -401,7 +405,7 @@ def analisar(texto: str, nome_arquivo: str = "<texto>") -> list[Achado]:
 
         # limpar() preserva as posições, então o mesmo intervalo devolve o
         # comando com os literais intactos e sem os comentários
-        cru = normalizar(sem_comentarios[offset:offset + len(bruto)])
+        cru = normalizar(sem_comentarios[offset : offset + len(bruto)])
 
         # o offset aponta para o começo do comando, que pode ser espaço em branco
         deslocamento = offset + (len(bruto) - len(bruto.lstrip()))
@@ -501,10 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for a in todos:
             print(a.formatar())
-        print(
-            f"\nguarda-lint: {len(arquivos)} arquivo(s), "
-            f"{erros} erro(s), {avisos} aviso(s)"
-        )
+        print(f"\nguarda-lint: {len(arquivos)} arquivo(s), {erros} erro(s), {avisos} aviso(s)")
 
     return 1 if erros else 0
 

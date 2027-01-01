@@ -1,6 +1,6 @@
 """Testes do guarda_lint.
 
-    python -m unittest discover -s lint -v
+python -m unittest discover -s lint -v
 """
 
 import unittest
@@ -123,7 +123,9 @@ class TestEstrutura(unittest.TestCase):
         self.assertIn("drop-destrutivo", regras("begin; drop table cliente; commit;"))
 
     def test_drop_column(self):
-        self.assertIn("drop-destrutivo", regras("begin; alter table cliente drop column cpf; commit;"))
+        self.assertIn(
+            "drop-destrutivo", regras("begin; alter table cliente drop column cpf; commit;")
+        )
 
     def test_ddl_destrutivo_sem_transacao_avisa(self):
         self.assertIn("ddl-sem-transacao", regras("drop table cliente;"))
@@ -205,7 +207,9 @@ commit;
     def test_reporta_a_linha_certa(self):
         achados = {a.regra: a.linha for a in analisar(self.MIGRACAO, "0042_limpeza.sql")}
         linhas = self.MIGRACAO.splitlines()
-        self.assertTrue(linhas[achados["update-sem-where"] - 1].strip().startswith("update cliente"))
+        self.assertTrue(
+            linhas[achados["update-sem-where"] - 1].strip().startswith("update cliente")
+        )
         self.assertIn("email = null", linhas[achados["comparacao-com-null"] - 1])
 
 
