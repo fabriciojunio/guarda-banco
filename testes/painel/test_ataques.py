@@ -41,6 +41,20 @@ def test_formulario_simples_nao_passa_por_json(painel):
     assert painel.tabela("cliente").ativo
 
 
+@pytest.mark.parametrize("valor", ["false", "nao", 0, 1, None, []])
+def test_ativo_so_aceita_booleano(painel, valor):
+    """bool("false") é True: quem mandava desligar recebia ok e ficava ligado."""
+    resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=valor))
+    assert resposta.status == 400
+    assert "ativo" in resposta.json()["erro"]
+
+
+def test_ativo_ausente_nao_religa_a_tabela_em_silencio(painel):
+    resposta = painel.pedir("POST", "/api/tabela", {**alvo(), "tabela": "log_acesso"})
+    assert resposta.status == 400
+    assert not painel.tabela("log_acesso").ativo
+
+
 @pytest.mark.parametrize("corpo", [b"[]", b'"texto"', b"42", b"null", b"\xff\xfe", b"{"])
 def test_corpo_que_nao_e_objeto_da_400(painel, corpo):
     assert painel.pedir("POST", "/api/tabela", corpo).status == 400

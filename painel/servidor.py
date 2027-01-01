@@ -227,11 +227,14 @@ class Handler(BaseHTTPRequestHandler):
         for campo in ("esquema", "tabela", "motivo"):
             if not str(corpo.get(campo) or "").strip():
                 raise repo.ErroDeUso(f"Campo '{campo}' é obrigatório.")
+        # bool("false") é True: converter ligaria a tabela que se quis desligar
+        if not isinstance(corpo.get("ativo"), bool):
+            raise repo.ErroDeUso("Campo 'ativo' é obrigatório e precisa ser true ou false.")
 
         self.estado.repositorio.salvar_tabela(
             esquema=str(corpo["esquema"]),
             tabela=str(corpo["tabela"]),
-            ativo=bool(corpo.get("ativo", True)),
+            ativo=corpo["ativo"],
             limite_delete=corpo.get("limite_delete"),
             limite_update=corpo.get("limite_update"),
             motivo=str(corpo["motivo"]),
