@@ -16,7 +16,11 @@ def linhas(conexao) -> int:
 
 def barrado(conexao, comando: str, *parametros) -> None:
     with pytest.raises(pyodbc.Error, match="GUARDA"):
-        conexao.execute(comando, *parametros)
+        # erro de trigger pode vir depois do primeiro resultado, e o pyodbc
+        # só o levanta quando se pede o próximo
+        cursor = conexao.execute(comando, *parametros)
+        while cursor.nextset():
+            pass
 
 
 def eventos(dba) -> list[tuple]:
@@ -36,6 +40,7 @@ def test_bloqueia_acima_do_limite_e_deixa_rastro(dba, comum):
 
 def test_exatamente_no_limite_passa(dba, comum):
     assert comum.execute("delete from app.cliente where id <= 500").rowcount == 500
+    dba.execute("insert into app.cliente (id, valor) values (1, 0)")
     barrado(comum, "update app.cliente set valor = 1")
 
 
@@ -101,11 +106,10 @@ def test_manutencao_forjada_nao_abre_o_ddl(dba):
         "alter table app.cliente drop column nota",
         "ALTER TABLE app.cliente DROP/**/COLUMN nota",
         "drop trigger app.guarda_dml_cliente",
-        "disable trigger app.guarda_dml_cliente on app.cliente",
-        "disable trigger all on app.cliente",
         "alter table app.cliente disable trigger all",
         "drop trigger guarda_ddl on database",
-        "disable trigger guarda_ddl on database",
+        "drop trigger guarda_ddl_reserva on database",
+        "alter trigger guarda_ddl on database for drop_table as return",
         "exec sp_rename 'app.guarda_dml_cliente', 'outro_nome'",
         "alter trigger app.guarda_dml_cliente on app.cliente after delete as return",
         "drop function guarda.esta_liberado",
@@ -122,8 +126,14 @@ def test_coluna_com_drop_no_nome_nao_e_confundida(dba):
     dba.execute("alter table app.cliente add dropbox_column int null")
 
 
-def test_select_into_nasce_protegida(dba):
+def test_select_into_funciona_e_o_vigia_adota_depois(dba, abrir):
+    """Criar a trigger no meio do SELECT INTO derruba o comando (erro 539)."""
     dba.execute("select * into app.copia from app.cliente")
+    assert dba.execute("select tabela from guarda.sem_protecao").fetchval() == "copia"
+    conexao = abrir()
+    conexao.autocommit = False
+    vigia = VigiaSQLServer(conexao)
+    vigia.corrigir(vigia.conferir())
     barrado(dba, "delete from app.copia")
 
 

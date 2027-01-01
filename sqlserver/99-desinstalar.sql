@@ -20,6 +20,9 @@ IF EXISTS (SELECT 1 FROM sys.triggers WHERE name = 'guarda_ddl' AND parent_class
 
 IF EXISTS (SELECT 1 FROM sys.triggers WHERE name = 'guarda_ddl_create' AND parent_class_desc = 'DATABASE')
     DROP TRIGGER guarda_ddl_create ON DATABASE;
+
+IF EXISTS (SELECT 1 FROM sys.triggers WHERE name = 'guarda_ddl_reserva' AND parent_class_desc = 'DATABASE')
+    DROP TRIGGER guarda_ddl_reserva ON DATABASE;
 GO
 
 -- confere que não sobrou trigger do guarda
