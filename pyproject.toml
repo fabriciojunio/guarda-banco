@@ -21,6 +21,7 @@ packages = []
 
 [tool.pytest.ini_options]
 testpaths = ["testes"]
+pythonpath = ["painel", "lint", "ferramentas"]
 addopts = "-q"
 
 [tool.ruff]
