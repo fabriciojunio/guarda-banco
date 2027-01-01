@@ -198,7 +198,7 @@ class TestEscrita(BaseHTTP):
             "esquema": "public", "tabela": "cliente", "ativo": False,
             "motivo": "motivo suficientemente longo",
         })
-        self.assertEqual(status, 400)
+        self.assertEqual(status, 403)
         self.assertIn("Token", corpo["erro"])
 
     def test_token_errado_recusa(self):
@@ -206,7 +206,7 @@ class TestEscrita(BaseHTTP):
             "esquema": "public", "tabela": "cliente", "ativo": False,
             "motivo": "motivo suficientemente longo",
         }, token="token-falso")
-        self.assertEqual(status, 400)
+        self.assertEqual(status, 403)
 
     def test_motivo_curto_recusa(self):
         status, corpo = self.post("/api/tabela", {

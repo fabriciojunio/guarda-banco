@@ -26,6 +26,11 @@ def test_nomes_locais_continuam_entrando(painel, host):
     assert painel.pedir("GET", "/api/estado", Host=f"{host}:{painel.porta}").status == 200
 
 
+def test_token_com_acento_e_recusado_sem_derrubar_o_pedido(painel):
+    resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=False), X_Guarda_Token="ção")
+    assert resposta.status == 403
+
+
 def test_nome_de_tabela_com_html_sai_como_dado(painel):
     malicioso = '<img src=x onerror="alert(1)">'
     resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=True, tabela=malicioso))

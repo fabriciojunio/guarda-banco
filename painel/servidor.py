@@ -108,9 +108,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Recusado(421, "Abra o painel por http://127.0.0.1 ou http://localhost.")
 
     def _conferir_token(self) -> None:
-        enviado = self.headers.get("X-Guarda-Token", "")
-        if not secrets.compare_digest(enviado, self.estado.token):
-            raise repo.ErroDeUso("Token inválido. Recarregue a página.")
+        # em bytes: compare_digest recusa texto com acento e viraria erro 500
+        enviado = self.headers.get("X-Guarda-Token", "").encode("utf-8", "replace")
+        if not secrets.compare_digest(enviado, self.estado.token.encode()):
+            raise Recusado(403, "Token inválido. Recarregue a página.")
 
     def log_message(self, formato: str, *args) -> None:
         # o log padrão do http.server é ruidoso e mostra o caminho completo
