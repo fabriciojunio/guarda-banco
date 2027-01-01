@@ -1,0 +1,32 @@
+[project]
+name = "guarda-banco"
+version = "2.0.0"
+description = "Proteção contra DELETE e UPDATE acidentais dentro do servidor de banco"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Fabrício Júnio Almeida Dias" }]
+requires-python = ">=3.10"
+
+[project.optional-dependencies]
+postgresql = ["psycopg[binary]>=3.2"]
+mysql = ["PyMySQL>=1.1"]
+sqlserver = ["pyodbc>=5.1"]
+dev = ["guarda-banco[postgresql]", "pytest>=8", "pytest-cov>=5", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11"]
+
+[project.urls]
+"Repositório" = "https://github.com/fabriciojunio/guarda-banco"
+
+[tool.setuptools]
+packages = []
+
+[tool.pytest.ini_options]
+testpaths = ["testes"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
