@@ -11,6 +11,9 @@ de catálogo, e mesmo esses vão como parâmetro.
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -135,15 +138,32 @@ class RepositorioSQL:
 
     def __init__(self, conexao: Any) -> None:
         self.conexao = conexao
+        self._trava = threading.Lock()
+
+    @contextmanager
+    def _transacao(self) -> Iterator[Any]:
+        """Uma transação por vez, sempre encerrada, mesmo só para ler.
+
+        A conexão é uma só e o servidor atende cada aba numa linha. Transação
+        de leitura esquecida aberta segura o vacuum do banco inteiro, e no
+        MySQL congela o que a tela mostra.
+        """
+        with self._trava, self.conexao.cursor() as cur:
+            try:
+                yield cur
+            except BaseException:
+                self.conexao.rollback()
+                raise
+            self.conexao.commit()
 
     # -- leitura ----------------------------------------------------------
     def config(self) -> dict[str, str]:
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(self.SQL_CONFIG)
             return {str(linha[0]): str(linha[1]) for linha in cur.fetchall()}
 
     def tabelas(self) -> list[Tabela]:
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(self.SQL_TABELAS)
             return [
                 Tabela(
@@ -161,7 +181,7 @@ class RepositorioSQL:
 
     def eventos(self, limite: int = 100) -> list[Evento]:
         limite = max(1, min(int(limite), 500))
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(self.SQL_EVENTOS.format(limite=limite))
             return [
                 Evento(
@@ -199,7 +219,7 @@ class RepositorioSQL:
 
         acao = "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU"
 
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(
                 self.SQL_UPSERT_POLITICA,
                 (esquema, tabela, limite_delete, limite_update, 1 if ativo else 0, motivo),
@@ -208,7 +228,6 @@ class RepositorioSQL:
                 self.SQL_INSERT_EVENTO,
                 (acao, esquema, tabela, limite_delete, motivo, quem),
             )
-        self.conexao.commit()
 
     def salvar_config(self, chave: str, valor: str, motivo: str, quem: str) -> None:
         motivo = validar_motivo(motivo)
@@ -228,7 +247,7 @@ class RepositorioSQL:
             if valor not in ("sim", "nao"):
                 raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
 
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(self.SQL_UPDATE_CONFIG, (valor, chave))
             if cur.rowcount == 0:
                 raise ErroDeUso(f"Chave '{chave}' não existe em guarda.config.")
@@ -236,7 +255,6 @@ class RepositorioSQL:
                 self.SQL_INSERT_EVENTO,
                 (f"PAINEL CONFIG {chave}={valor}", None, None, None, motivo, quem),
             )
-        self.conexao.commit()
 
     def fechar(self) -> None:
         try:
