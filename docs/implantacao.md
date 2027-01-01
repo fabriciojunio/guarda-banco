@@ -119,18 +119,11 @@ quase todo mundo pula.
 > acontecer para calibrar. Se alguém receber erro estranho vindo de algo
 > chamado GUARDA, me chama que eu desligo na hora.
 
-Depois de duas semanas, olhe a realidade:
+Depois de duas semanas, instale `postgresql/06-analise.sql` e olhe a realidade:
 
 ```sql
-SELECT tabela,
-       count(*)              AS operacoes,
-       max(linhas)           AS maior,
-       percentile_disc(0.95) WITHIN GROUP (ORDER BY linhas) AS p95
-  FROM guarda.evento
- WHERE ocorrido_em > now() - interval '14 days'
-   AND resultado = 'permitido'
- GROUP BY tabela
- ORDER BY maior DESC;
+SELECT * FROM guarda.uso_por_tabela;      -- operações, maior comando e p95
+SELECT * FROM guarda.sugestao_limite;     -- onde o limite não combina com o uso
 ```
 
 O limite de cada tabela sai daí: **p95 com folga**. Tabela de log com
