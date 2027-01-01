@@ -82,7 +82,22 @@ END';
             '{ESQ}',  REPLACE(@esquema, '''', '''''')),
             '{TAB}',  REPLACE(@tabela,  '''', ''''''));
 
-    EXEC sys.sp_executesql @sql;
+    /* reinstalar é ALTER TRIGGER, que o DDL trigger barra. A manutenção fica
+       ligada só durante os dois comandos e volta ao que era. */
+    DECLARE @antes sql_variant = SESSION_CONTEXT(N'guarda_manutencao');
+    DECLARE @liga  nvarchar(max) = CONCAT(N'ENABLE TRIGGER ', QUOTENAME(@esquema), N'.',
+        QUOTENAME(@trg), N' ON ', QUOTENAME(@esquema), N'.', QUOTENAME(@tabela), N';');
+
+    EXEC guarda.manutencao 1;
+    BEGIN TRY
+        EXEC sys.sp_executesql @sql;
+        EXEC sys.sp_executesql @liga;
+    END TRY
+    BEGIN CATCH
+        EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = @antes;
+        THROW;
+    END CATCH
+    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = @antes;
 END
 GO
 
