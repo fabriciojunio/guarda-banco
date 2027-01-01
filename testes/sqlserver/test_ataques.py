@@ -112,13 +112,22 @@ def test_manutencao_forjada_nao_abre_o_ddl(dba):
         "alter trigger guarda_ddl on database for drop_table as return",
         "exec sp_rename 'app.guarda_dml_cliente', 'outro_nome'",
         "alter trigger app.guarda_dml_cliente on app.cliente after delete as return",
-        "drop function guarda.esta_liberado",
         "alter function guarda.esta_liberado() returns bit as begin return 1 end",
         "alter procedure guarda.registrar as return",
     ],
 )
 def test_dba_distraido_nao_desmonta_a_protecao(dba, comando):
     barrado(dba, comando)
+    barrado(dba, "delete from app.cliente")
+
+
+def test_funcao_do_guarda_nao_sai(dba):
+    """Aqui quem falha é a própria trigger, por não achar a função. O efeito
+    é o mesmo: a transação volta e a função continua lá."""
+    with pytest.raises(pyodbc.Error):
+        cursor = dba.execute("drop function guarda.esta_liberado")
+        while cursor.nextset():
+            pass
     barrado(dba, "delete from app.cliente")
 
 
