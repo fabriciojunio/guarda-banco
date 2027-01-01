@@ -16,9 +16,12 @@ from pathlib import Path
 
 import pytest
 
-psycopg = pytest.importorskip("psycopg")
-from psycopg import Connection, sql  # noqa: E402
-from psycopg.conninfo import make_conninfo  # noqa: E402
+try:
+    import psycopg
+    from psycopg import Connection, sql
+    from psycopg.conninfo import make_conninfo
+except ImportError:  # sem o driver, a pasta inteira fica de fora
+    collect_ignore_glob = ["test_*.py"]
 
 RAIZ = Path(__file__).resolve().parents[2]
 ETAPAS = ("01-base", "02-guardas-dml", "03-guardas-ddl", "04-instalador")

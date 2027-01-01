@@ -8,7 +8,10 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
-pyodbc = pytest.importorskip("pyodbc")
+try:
+    import pyodbc
+except ImportError:  # sem o driver, a pasta inteira fica de fora
+    collect_ignore_glob = ["test_*.py"]
 
 USUARIO = "operador_teste"
 
