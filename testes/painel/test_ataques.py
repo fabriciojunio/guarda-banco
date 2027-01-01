@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import socket
 
 import pytest
 
@@ -125,3 +126,12 @@ def test_modo_leitura_recusa_antes_de_olhar_o_token(painel_leitura):
     resposta = painel_leitura.pedir("POST", "/api/tabela", alvo(ativo=False))
     assert resposta.status == 403
     assert painel_leitura.tabela("cliente").ativo
+
+
+def test_conexao_parada_e_encerrada(painel, monkeypatch):
+    """Sem tempo limite, cada conexão aberta e calada prende uma linha."""
+    monkeypatch.setattr(painel.servidor.RequestHandlerClass, "timeout", 0.3)
+    with socket.create_connection(("127.0.0.1", painel.porta), timeout=5) as calada:
+        calada.sendall(b"GET / HTTP/1.1\r\nHost: ")
+        assert painel.pedir("GET", "/api/estado").status == 200
+        assert calada.recv(1024) == b""

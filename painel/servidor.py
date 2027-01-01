@@ -59,6 +59,7 @@ class Handler(BaseHTTPRequestHandler):
     estado: Estado = None  # type: ignore[assignment]
     server_version = "guarda-painel"
     sys_version = ""
+    timeout = 15  # conexão aberta e calada não prende uma linha para sempre
 
     # -- utilidades -------------------------------------------------------
     def _responder(self, status: int, corpo: bytes, tipo: str, politica: str = "") -> None:
