@@ -258,9 +258,11 @@ class RepositorioSQL:
         valor = validar_config(chave, valor)
 
         with self._transacao() as cur:
-            cur.execute(self.SQL_UPDATE_CONFIG, (valor, chave))
-            if cur.rowcount == 0:
+            # não dá para usar rowcount: no MySQL ele é 0 quando o valor é o mesmo
+            cur.execute(self.SQL_CONFIG)
+            if chave not in {linha[0] for linha in cur.fetchall()}:
                 raise ErroDeUso(f"Chave '{chave}' não existe em guarda.config.")
+            cur.execute(self.SQL_UPDATE_CONFIG, (valor, chave))
             cur.execute(
                 self.SQL_INSERT_EVENTO,
                 (f"PAINEL CONFIG {chave}={valor}", None, None, None, motivo, quem),
