@@ -51,7 +51,7 @@ begin
         ambiente, usuario, usuario_efetivo, aplicacao, host_cliente, pid
     ) values (
         p_resultado, p_comando, p_objeto, guarda.motivo(),
-        guarda.txt_config('ambiente'), session_user, current_user,
+        guarda.txt_config('ambiente'), session_user, guarda.usuario_efetivo(),
         nullif(current_setting('application_name', true), ''),
         coalesce(host(inet_client_addr()), 'local'),
         pg_backend_pid()

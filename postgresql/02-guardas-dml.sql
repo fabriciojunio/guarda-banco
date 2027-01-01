@@ -241,7 +241,7 @@ begin
     ) values (
         case when guarda.esta_liberado() then 'liberado' else 'permitido' end,
         tg_op, tg_table_schema, tg_table_name, v_linhas, v_limite, guarda.motivo(),
-        guarda.txt_config('ambiente'), session_user, current_user,
+        guarda.txt_config('ambiente'), session_user, guarda.usuario_efetivo(),
         nullif(current_setting('application_name', true), ''),
         coalesce(host(inet_client_addr()), 'local'),
         pg_backend_pid()
@@ -280,7 +280,7 @@ begin
             ambiente, usuario, usuario_efetivo, aplicacao, host_cliente, pid
         ) values (
             'liberado', 'TRUNCATE', tg_table_schema, tg_table_name, guarda.motivo(),
-            guarda.txt_config('ambiente'), session_user, current_user,
+            guarda.txt_config('ambiente'), session_user, guarda.usuario_efetivo(),
             nullif(current_setting('application_name', true), ''),
             coalesce(host(inet_client_addr()), 'local'),
             pg_backend_pid()

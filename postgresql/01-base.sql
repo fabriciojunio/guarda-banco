@@ -229,6 +229,21 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------
+-- Quem está rodando o comando
+--
+-- As funções do guarda são SECURITY DEFINER, e lá dentro current_user é
+-- o dono do guarda, não quem digitou o comando. A variável "role" guarda
+-- o papel assumido com SET ROLE, e é dela que sai o usuário efetivo.
+-- ---------------------------------------------------------------------
+create or replace function guarda.usuario_efetivo()
+returns text
+language sql
+stable
+as $$
+    select coalesce(nullif(current_setting('role', true), 'none'), session_user::text);
+$$;
+
+-- ---------------------------------------------------------------------
 -- Modo manutenção: permite ao superusuário mexer no próprio guard,
 -- para instalar, desinstalar ou corrigir. Escopo de transação.
 -- ---------------------------------------------------------------------
