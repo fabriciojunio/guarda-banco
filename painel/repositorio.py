@@ -156,6 +156,22 @@ class RepositorioSQL:
                 raise
             self.conexao.commit()
 
+    def _ler_tabelas(self, cur: Any) -> list[Tabela]:
+        cur.execute(self.SQL_TABELAS)
+        return [
+            Tabela(
+                esquema=str(linha[0]),
+                tabela=str(linha[1]),
+                instalada=bool(linha[2]),
+                ativo=bool(linha[3]),
+                limite_delete=None if linha[4] is None else int(linha[4]),
+                limite_update=None if linha[5] is None else int(linha[5]),
+                linhas_estimadas=max(int(linha[6] or 0), 0),
+                observacao=None if linha[7] is None else str(linha[7]),
+            )
+            for linha in cur.fetchall()
+        ]
+
     # -- leitura ----------------------------------------------------------
     def config(self) -> dict[str, str]:
         with self._transacao() as cur:
@@ -164,20 +180,7 @@ class RepositorioSQL:
 
     def tabelas(self) -> list[Tabela]:
         with self._transacao() as cur:
-            cur.execute(self.SQL_TABELAS)
-            return [
-                Tabela(
-                    esquema=str(l[0]),
-                    tabela=str(l[1]),
-                    instalada=bool(l[2]),
-                    ativo=bool(l[3]),
-                    limite_delete=None if l[4] is None else int(l[4]),
-                    limite_update=None if l[5] is None else int(l[5]),
-                    linhas_estimadas=max(int(l[6] or 0), 0),
-                    observacao=None if l[7] is None else str(l[7]),
-                )
-                for l in cur.fetchall()
-            ]
+            return self._ler_tabelas(cur)
 
     def eventos(self, limite: int = 100) -> list[Evento]:
         limite = max(1, min(int(limite), 500))
@@ -220,6 +223,8 @@ class RepositorioSQL:
         acao = "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU"
 
         with self._transacao() as cur:
+            if not any((t.esquema, t.tabela) == (esquema, tabela) for t in self._ler_tabelas(cur)):
+                raise ErroDeUso(f"Tabela {esquema}.{tabela} não existe.")
             cur.execute(
                 self.SQL_UPSERT_POLITICA,
                 (esquema, tabela, limite_delete, limite_update, 1 if ativo else 0, motivo),
