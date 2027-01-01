@@ -27,7 +27,7 @@ def barrado(cur, sql: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "nome", ["com.ponto", "com`crase", "aspas'simples", "x`; drop table loja.cliente; -- ", "100%s"]
+    "nome", ["com.ponto", "com`crase", "aspas'simples", "x`; drop table loja.cliente; -- x", "100%s"]
 )
 def test_tabela_de_nome_hostil_e_adotada_sem_rodar_o_nome(dba, abrir, nome):
     alvo = "`" + nome.replace("`", "``") + "`"
@@ -42,7 +42,7 @@ def test_tabela_de_nome_hostil_e_adotada_sem_rodar_o_nome(dba, abrir, nome):
 
 def test_gerador_escapa_o_nome(dba):
     """A saída de guarda.gerar() é canalizada para uma conta de administrador."""
-    dba.execute("create table loja.`x``; drop table loja.cliente; -- ` (id int primary key)")
+    dba.execute("create table loja.`x``; drop table loja.cliente; -- x` (id int primary key)")
     dba.execute("call guarda.gerar('loja')")
     instrucoes = [linha[0] for linha in dba.fetchall()]
     dba.nextset()
