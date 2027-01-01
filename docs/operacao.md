@@ -257,7 +257,7 @@ SELECT * FROM guarda.politica WHERE ativo = false;      -- deve ter observacao
 SELECT * FROM guarda.triggers_desativados;              -- SQL Server
 
 -- 3. regra de tabela que não existe mais, esperando a próxima com o mesmo nome
-SELECT * FROM guarda.politica_orfa;                     -- PostgreSQL
+SELECT * FROM guarda.politica_orfa;
 
 -- 4. o que passou de grande
 SELECT * FROM guarda.painel_30d ORDER BY dia DESC;

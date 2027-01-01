@@ -300,11 +300,11 @@ It needs the PostgreSQL binaries (`scoop install postgresql`).
 
 | Folder | Tests | What it proves |
 |-------|-------:|-------------|
-| `testes/postgresql` | 192 | limit, cascade, partitions, transactions, concurrent sessions, forged releases, roles |
+| `testes/postgresql` | 196 | upgrade from version 1, limit, cascade, partitions, transactions, concurrent sessions, forged releases, roles |
 | `testes/painel` | 106 | HTTP attacks (other origins, DNS rebinding, malformed requests), validation, color contrast |
 | `testes/lint` | 76 | rules, dialects and the blind spots that once existed |
-| `testes/sqlserver` | 33 | attacks against the real server |
-| `testes/mysql` | 17 | attacks against the real server |
+| `testes/sqlserver` | 34 | attacks against the real server |
+| `testes/mysql` | 18 | attacks against the real server |
 | `testes/ferramentas` | 6 | watchdog |
 
 Each database folder also has a `90-teste-aceitacao.sql`, which runs without Python, the way a DBA will run it: 17 cases on

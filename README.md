@@ -323,11 +323,11 @@ Precisa dos binários do PostgreSQL (`scoop install postgresql`).
 
 | Pasta | Testes | O que prova |
 |-------|-------:|-------------|
-| `testes/postgresql` | 192 | limite, cascata, partição, transação, sessões ao mesmo tempo, falsificação de liberação, papéis |
+| `testes/postgresql` | 196 | atualização da versão 1, limite, cascata, partição, transação, sessões ao mesmo tempo, falsificação de liberação, papéis |
 | `testes/painel` | 106 | ataques HTTP (outra origem, DNS rebinding, pedido torto), validação, contraste das cores |
 | `testes/lint` | 76 | regras, dialetos e os pontos cegos que já existiram |
-| `testes/sqlserver` | 33 | ataques com o servidor de verdade |
-| `testes/mysql` | 17 | ataques com o servidor de verdade |
+| `testes/sqlserver` | 34 | ataques com o servidor de verdade |
+| `testes/mysql` | 18 | ataques com o servidor de verdade |
 | `testes/ferramentas` | 6 | watchdog |
 
 Além deles, cada pasta de banco tem um `90-teste-aceitacao.sql`, que roda sem
