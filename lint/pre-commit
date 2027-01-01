@@ -1,40 +1,46 @@
 #!/bin/sh
 # Hook de pre-commit: roda o guarda-lint só nos arquivos .sql do commit.
 #
-# Instalação:
-#   cp guarda-banco/lint/pre-commit .git/hooks/pre-commit
-#   chmod +x .git/hooks/pre-commit
-#
-# Para pular em um commit específico (e ter que explicar depois):
-#   git commit --no-verify
+# Instalação, com o guarda-banco clonado onde você quiser:
+#   cp lint/pre-commit SEU_PROJETO/.git/hooks/pre-commit
+#   chmod +x SEU_PROJETO/.git/hooks/pre-commit
+#   git -C SEU_PROJETO config guarda.lint /caminho/guarda-banco/lint/guarda_lint.py
 
-set -e
+set -eu
 
-LINT="$(git rev-parse --show-toplevel)/guarda-banco/lint/guarda_lint.py"
-
+LINT=$(git config --get guarda.lint || echo "$(git rev-parse --show-toplevel)/lint/guarda_lint.py")
 if [ ! -f "$LINT" ]; then
-    echo "guarda-lint não encontrado em $LINT, pulando." >&2
-    exit 0
+    # Falha fechada: hook instalado que não roda dá uma segurança que não existe
+    echo "guarda-lint não está em $LINT. Ajuste: git config guarda.lint CAMINHO" >&2
+    exit 1
 fi
 
-ARQUIVOS=$(git diff --cached --name-only --diff-filter=ACM | grep -i '\.sql$' || true)
-
-if [ -z "$ARQUIVOS" ]; then
-    exit 0
+# No Windows existe um python3 de mentira que só abre a loja: testa rodando.
+PYTHON=
+for candidato in python3 python py; do
+    if "$candidato" -c "" > /dev/null 2>&1; then
+        PYTHON=$candidato
+        break
+    fi
+done
+if [ -z "$PYTHON" ]; then
+    echo "guarda-lint precisa de Python no PATH." >&2
+    exit 1
 fi
 
-# Analisa a versão que está no índice, não a do disco: é ela que vai no commit.
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-for arquivo in $ARQUIVOS; do
-    mkdir -p "$TMP/$(dirname "$arquivo")"
-    git show ":$arquivo" > "$TMP/$arquivo"
-done
+# Analisa a versão que está no índice, não a do disco: é ela que vai no
+# commit. O -z é para nome de arquivo com espaço ou acento.
+git diff --cached --name-only --diff-filter=ACMR -z -- ':(icase)*.sql' |
+    git checkout-index -z --stdin --prefix="$TMP/"
 
-echo "guarda-lint: verificando $(echo "$ARQUIVOS" | wc -l) arquivo(s) .sql"
+if [ -z "$(ls -A "$TMP")" ]; then
+    exit 0
+fi
 
-if ! (cd "$TMP" && python "$LINT" $ARQUIVOS); then
+if ! (cd "$TMP" && "$PYTHON" "$LINT" .); then
     cat >&2 <<'FIM'
 
 Commit interrompido pelo guarda-lint.
