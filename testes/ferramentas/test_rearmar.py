@@ -78,6 +78,6 @@ def test_sqlserver_dobra_o_colchete_do_trigger_de_ddl():
 
 
 def test_sqlserver_diz_de_que_tabela_e_a_trigger_desligada():
-    conexao = ConexaoFalsa([[], [("guarda_ddl", False)], [("dbo", "pedido")]])
+    conexao = ConexaoFalsa([[("dbo", "pedido", 1)], [("guarda_ddl", False)]])
     (achado,) = VigiaSQLServer(conexao).conferir()
     assert (achado.tipo, achado.partes) == ("trigger desativada", ("dbo", "pedido"))

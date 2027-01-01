@@ -246,12 +246,23 @@ class VigiaSQLServer:
     def conferir(self) -> list[Achado]:
         achados: list[Achado] = []
         with self.conexao.cursor() as cur:
-            cur.execute("select esquema, tabela from guarda.sem_protecao")
-            for esquema, tabela in cur.fetchall():
-                achados.append(Achado(
-                    "tabela sem trigger", (esquema, tabela),
-                    "criada fora do alcance do DDL trigger, ou trigger removida",
-                ))
+            cur.execute("""
+                select s.esquema, s.tabela,
+                       case when d.tabela is null then 0 else 1 end
+                  from guarda.sem_protecao s
+                  left join guarda.triggers_desativados d
+                         on d.esquema = s.esquema and d.tabela = s.tabela
+            """)
+            for esquema, tabela, desativada in cur.fetchall():
+                if desativada:
+                    achados.append(Achado(
+                        "trigger desativada", (esquema, tabela), "DISABLE TRIGGER foi aplicado",
+                    ))
+                else:
+                    achados.append(Achado(
+                        "tabela sem trigger", (esquema, tabela),
+                        "criada fora do alcance do DDL trigger, ou trigger removida",
+                    ))
 
             cur.execute("""
                 select name, is_disabled from sys.triggers
@@ -267,18 +278,6 @@ class VigiaSQLServer:
                 if desabilitado:
                     achados.append(Achado("DDL trigger desativado", nome,
                                           "está instalado mas desabilitado"))
-
-            cur.execute("""
-                select distinct s.name, o.name
-                  from sys.triggers t
-                  join sys.objects o on o.object_id = t.parent_id
-                  join sys.schemas s on s.schema_id = o.schema_id
-                 where t.name like 'guarda[_]dml[_]%' and t.is_disabled = 1
-            """)
-            for esquema, tabela in cur.fetchall():
-                achados.append(Achado(
-                    "trigger desativada", (esquema, tabela), "DISABLE TRIGGER foi aplicado",
-                ))
         return achados
 
     def corrigir(self, achados: list[Achado]) -> None:

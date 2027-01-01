@@ -186,14 +186,16 @@ SELECT s.name AS esquema,
           FROM sys.dm_db_partition_stats ps
          WHERE ps.object_id = t.object_id AND ps.index_id IN (0, 1)) AS linhas,
        CASE WHEN t.is_memory_optimized = 1 THEN 'memory optimized, não aceita trigger'
-            ELSE 'sem trigger do guarda' END AS motivo
+            ELSE 'sem trigger do guarda, ou trigger desativada' END AS motivo
   FROM sys.tables  t
   JOIN sys.schemas s ON s.schema_id = t.schema_id
  WHERE t.is_ms_shipped = 0
    AND s.name NOT IN ('guarda', 'sys')
    AND NOT EXISTS (SELECT 1 FROM sys.triggers tr
                     WHERE tr.parent_id = t.object_id
-                      AND tr.name LIKE 'guarda[_]dml[_]%');
+                      AND tr.name LIKE 'guarda[_]dml[_]%'
+                      -- desativada continua no catálogo e não protege nada
+                      AND tr.is_disabled = 0);
 GO
 
 CREATE OR ALTER VIEW guarda.triggers_desativados
