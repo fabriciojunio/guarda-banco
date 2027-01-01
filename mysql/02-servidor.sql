@@ -32,12 +32,14 @@ SELECT t.TABLE_SCHEMA AS esquema,
  WHERE t.TABLE_TYPE = 'BASE TABLE'
    AND t.TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema',
                               'sys', 'guarda')
-   AND NOT EXISTS (
-        SELECT 1 FROM information_schema.TRIGGERS tr
+   -- Uma para DELETE e outra para UPDATE. Com uma só, metade da tabela
+   -- está aberta e ela não pode sair desta lista.
+   AND (SELECT COUNT(DISTINCT tr.EVENT_MANIPULATION)
+          FROM information_schema.TRIGGERS tr
          WHERE tr.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA
            AND tr.EVENT_OBJECT_TABLE  = t.TABLE_NAME
-           AND LEFT(tr.TRIGGER_NAME, 7) = 'guarda_'
-   );
+           AND tr.EVENT_MANIPULATION IN ('DELETE', 'UPDATE')
+           AND LEFT(tr.TRIGGER_NAME, 7) = 'guarda_') < 2;
 
 -- Ponto cego conhecido: o MySQL não dispara trigger em ação de chave
 -- estrangeira. Tudo que estiver nesta lista sai do alcance do guard.
