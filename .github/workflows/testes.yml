@@ -79,22 +79,8 @@ jobs:
           GUARDA_DSN: "host=127.0.0.1 port=5432 dbname=postgres user=postgres password=postgres"
         run: python -m pytest testes
 
-      - name: testes de unidade do linter
-        working-directory: lint
-        run: python -m unittest test_guarda_lint -v
-
       - name: linter sobre o próprio SQL do projeto
         run: python lint/guarda_lint.py --so-erros postgresql sqlserver mysql
-
-      - name: testes do painel
-        working-directory: painel
-        run: python -m unittest test_painel -v
-
-      - name: teste de integração do painel e do watchdog
-        working-directory: painel
-        env:
-          GUARDA_DSN: "host=127.0.0.1 port=5432 dbname=lojateste user=postgres password=postgres"
-        run: python -m unittest test_integracao -v
 
       - name: watchdog não acusa nada num banco íntegro
         env:

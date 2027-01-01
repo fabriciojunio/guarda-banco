@@ -50,4 +50,5 @@ omit = ["*/test_*.py", "ferramentas/testar.py", "ferramentas/medir_custo.py"]
 
 [tool.coverage.report]
 show_missing = true
+fail_under = 85
 exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:"]
