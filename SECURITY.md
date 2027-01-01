@@ -64,16 +64,29 @@ privilégio de quem as criou. Todas têm `search_path` fixo em
 nome colidente num esquema à frente no caminho de busca e sequestrar a
 chamada.
 
-**Entrada que vira SQL.** O instalador monta `CREATE TRIGGER` com nome de
-esquema e tabela. Esses nomes vêm do catálogo do banco, não do usuário, e
-passam por `quote_ident`. O painel nunca concatena entrada em SQL: tudo vai
-por parâmetro.
+**Nome de tabela é entrada.** Quem pode criar tabela escolhe o nome, e o
+watchdog roda com privilégio alto. Na versão 1 uma tabela com aspas no nome
+fazia o watchdog executar SQL do usuário como superusuário. Hoje o nome anda em
+partes separadas até o banco, que monta o comando com `quote_ident` ou
+`QUOTENAME`, e há teste com nome hostil nos três bancos. O painel passa tudo por
+parâmetro.
+
+**A liberação é assinada.** No PostgreSQL e no SQL Server, `guarda.liberar()`
+grava um valor assinado com um segredo que só o dono do esquema lê. Escrever a
+variável na mão não libera nada. No MySQL não há como fazer isso, ver
+[limitações](docs/limitacoes.md).
 
 **O painel não tem autenticação.** É proposital, e por isso ele escuta em
 `127.0.0.1`. Ele liga e desliga proteção de banco, então não é coisa para
 ficar aberta na rede. Para acesso remoto, use túnel SSH. Para deixar o time
 olhar sem risco, use `--somente-leitura`. Quem consegue falar com o painel
 consegue desligar a proteção, com justificativa registrada.
+
+**Outro site aberto no mesmo navegador.** Escutar em `127.0.0.1` não basta: uma
+página qualquer pode mandar pedido para lá. O painel só responde quando o
+`Host` é local (contra DNS rebinding), recusa `Origin` de fora, só aceita JSON,
+exige um token que nasce a cada execução e serve a página com CSP de nonce, sem
+permitir iframe.
 
 **Credencial do watchdog.** O `rearmar.py` precisa de privilégio para criar
 trigger. Use um usuário só dele, não o mesmo da aplicação, e guarde a senha
