@@ -306,7 +306,23 @@ revoke all on schema guarda from public;
 grant usage on schema guarda to public;
 
 revoke all on all tables in schema guarda from public;
-grant select on guarda.config, guarda.politica, guarda.evento to public;
+grant select on guarda.config, guarda.politica to public;
+
+-- A auditoria mostra quem apagou o quê e com que justificativa, e isso é
+-- dado pessoal de quem trabalha no banco. Cada um vê o que fez; a tabela
+-- inteira é do administrador (ver 05-papeis.sql).
+revoke select on guarda.evento from public;
+
+create or replace view guarda.meus_eventos as
+select id, ocorrido_em, resultado, comando, esquema, tabela,
+       linhas, limite, justificativa, aplicacao
+  from guarda.evento
+ where usuario = session_user;
+
+comment on view guarda.meus_eventos is
+    'O que o usuário conectado fez acima do limite de registro.';
+
+grant select on guarda.meus_eventos to public;
 
 grant execute on function guarda.liberar(text)        to public;
 grant execute on function guarda.esta_liberado()      to public;

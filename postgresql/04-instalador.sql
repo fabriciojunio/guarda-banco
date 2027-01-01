@@ -246,7 +246,8 @@ select pid,
 comment on view guarda.transacoes_presas is
     'Transação aberta e esquecida segurando lock. Causa comum de "o sistema travou".';
 
-grant select on guarda.sem_protecao, guarda.painel_30d, guarda.transacoes_presas to public;
+grant select on guarda.sem_protecao, guarda.transacoes_presas to public;
+revoke select on guarda.painel_30d from public;
 
 -- Instalar e desinstalar são SECURITY DEFINER e ligam o modo manutenção.
 -- Não podem ficar acessíveis a quem opera o banco no dia a dia.

@@ -96,3 +96,17 @@ def test_usuario_comum_nao_mexe_na_auditoria_nem_na_politica(
 ) -> None:
     with pytest.raises(Exception, match="permission denied"):
         clientes.execute(comando)
+
+
+def test_usuario_comum_nao_le_a_auditoria_dos_outros(clientes: Connection) -> None:
+    for alvo in ("guarda.evento", "guarda.painel_30d"):
+        with pytest.raises(Exception, match="permission denied"):
+            clientes.execute(f"select * from {alvo}")
+
+
+def test_usuario_comum_ve_os_proprios_eventos(clientes: Connection, dba: Connection) -> None:
+    dba.execute("create table public.alheia as select generate_series(1, 200) as id")
+    dba.execute("delete from public.alheia")
+    liberar_e_apagar(clientes)
+    linhas = clientes.execute("select tabela, justificativa from guarda.meus_eventos").fetchall()
+    assert linhas == [("cliente", MOTIVO)]
