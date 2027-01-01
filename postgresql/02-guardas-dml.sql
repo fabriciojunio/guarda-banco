@@ -18,17 +18,6 @@
 -- inteiro, que é exatamente o que interessa medir.
 -- =====================================================================
 
-create or replace function guarda.chave_contador(p_comando text)
-returns text
-language sql
-immutable
-as $$
-    select case upper(p_comando)
-               when 'DELETE' then 'guarda.linhas_delete'
-               else               'guarda.linhas_update'
-           end;
-$$;
-
 create or replace function guarda.chave_nivel(p_comando text)
 returns text
 language sql
@@ -37,17 +26,6 @@ as $$
     select case upper(p_comando)
                when 'DELETE' then 'guarda.nivel_delete'
                else               'guarda.nivel_update'
-           end;
-$$;
-
-create or replace function guarda.chave_teto(p_comando text)
-returns text
-language sql
-immutable
-as $$
-    select case upper(p_comando)
-               when 'DELETE' then 'guarda.teto_delete'
-               else               'guarda.teto_update'
            end;
 $$;
 
@@ -129,23 +107,27 @@ $$;
 create or replace function guarda.iniciar_comando()
 returns trigger
 language plpgsql
-security definer
-set search_path = pg_catalog, guarda
 as $$
 declare
-    v_nivel_chave text := guarda.chave_nivel(tg_op);
-    v_nivel       bigint;
+    v_apaga boolean := tg_op operator(pg_catalog.=) 'DELETE';
+    v_nivel bigint  := 1;
 begin
-    if pg_trigger_depth() = 1 then
-        v_nivel := 1;
-    else
-        v_nivel := guarda.ler_contador(v_nivel_chave) + 1;
+    if pg_catalog.pg_trigger_depth() operator(pg_catalog.>) 1 then
+        v_nivel := guarda.ler_contador(guarda.chave_nivel(tg_op)) operator(pg_catalog.+) 1::bigint;
     end if;
-    perform set_config(v_nivel_chave, v_nivel::text, true);
 
-    if v_nivel = 1 then
-        perform set_config(guarda.chave_contador(tg_op), '0', true);
-        perform set_config(guarda.chave_teto(tg_op), '', true);
+    if v_apaga then
+        perform pg_catalog.set_config('guarda.nivel_delete', v_nivel::pg_catalog.text, true);
+        if v_nivel operator(pg_catalog.=) 1::bigint then
+            perform pg_catalog.set_config('guarda.linhas_delete', '0', true),
+                    pg_catalog.set_config('guarda.teto_delete', '', true);
+        end if;
+    else
+        perform pg_catalog.set_config('guarda.nivel_update', v_nivel::pg_catalog.text, true);
+        if v_nivel operator(pg_catalog.=) 1::bigint then
+            perform pg_catalog.set_config('guarda.linhas_update', '0', true),
+                    pg_catalog.set_config('guarda.teto_update', '', true);
+        end if;
     end if;
 
     return null;
@@ -260,34 +242,10 @@ $$;
 -- A soma é por tabela, e o limite maior da própria tabela prevalece:
 -- uma tabela de log autorizada a apagar 10 mil linhas por comando não
 -- pode ser barrada por um limite geral de 5 mil.
+--
+-- Cada tabela tem a sua variável (guarda.soma_delete_<oid>), porque ler
+-- e gravar um número é bem mais barato do que manter um mapa.
 -- ---------------------------------------------------------------------
-create or replace function guarda.somar_na_transacao(
-    p_comando text,
-    p_tabela  oid,
-    p_linhas  bigint
-)
-returns bigint
-language plpgsql
-as $$
-declare
-    v_chave text := p_comando || p_tabela::text;
-    v_texto text := current_setting('guarda.acumulado', true);
-    v_mapa  jsonb := '{}';
-    v_total bigint;
-begin
-    -- A variável é do usuário, então só entra o que tem a forma que o
-    -- guarda escreve. Conferir aqui é mais barato do que capturar a
-    -- exceção, que abriria uma subtransação a cada comando.
-    if v_texto ~ '^\{("(DELETE|UPDATE)[0-9]+": [0-9]{1,18}(, )?)+\}$' then
-        v_mapa := v_texto::jsonb;
-    end if;
-
-    v_total := coalesce((v_mapa ->> v_chave)::bigint, 0) + p_linhas;
-    perform set_config('guarda.acumulado',
-                       (v_mapa || jsonb_build_object(v_chave, v_total))::text, true);
-    return v_total;
-end;
-$$;
 
 -- ---------------------------------------------------------------------
 -- AFTER STATEMENT: auditoria do que passou
@@ -299,15 +257,18 @@ security definer
 set search_path = pg_catalog, guarda
 as $$
 declare
-    v_nivel_chave text := guarda.chave_nivel(tg_op);
-    v_nivel       bigint;
-    v_linhas      bigint;
-    v_limite      integer;
-    v_teto        integer;
-    v_total       bigint;
+    v_sufixo    text    := lower(tg_op);
+    v_nivel     bigint  := guarda.ler_contador('guarda.nivel_' || v_sufixo);
+    v_linhas    bigint;
+    v_teto      text;
+    v_limite    integer;
+    v_liberado  boolean := false;
+    v_transacao integer;
+    v_registrar integer;
+    v_soma      text;
+    v_total     bigint;
 begin
-    v_nivel := guarda.ler_contador(v_nivel_chave);
-    perform set_config(v_nivel_chave, greatest(v_nivel - 1, 0)::text, true);
+    perform set_config('guarda.nivel_' || v_sufixo, greatest(v_nivel - 1, 0)::text, true);
 
     -- só o comando de primeiro nível registra, senão uma cascata geraria
     -- um evento por tabela filha
@@ -315,29 +276,48 @@ begin
         return null;
     end if;
 
-    v_linhas := guarda.ler_contador(guarda.chave_contador(tg_op));
+    v_linhas := guarda.ler_contador('guarda.linhas_' || v_sufixo);
 
     if v_linhas = 0 then
         return null;
     end if;
 
-    v_limite := guarda.limite(tg_table_schema, tg_table_name, tg_op);
+    -- o limite que a função por linha acabou de usar; em tabela
+    -- particionada ele é da partição, então aí consulta de novo
+    v_teto := current_setting('guarda.teto_' || v_sufixo, true);
+    if split_part(v_teto, ':', 1) = tg_relid::text then
+        v_limite := nullif(split_part(v_teto, ':', 2), '')::integer;
+    else
+        v_limite := guarda.limite(tg_table_schema, tg_table_name, tg_op);
+    end if;
 
-    if v_limite is not null and not guarda.esta_liberado() then
-        v_teto  := guarda.num_config('limite_transacao_padrao', 5000);
-        v_total := guarda.somar_na_transacao(tg_op, tg_relid, v_linhas);
+    if coalesce(current_setting('guarda.liberado', true), '') <> '' then
+        v_liberado := guarda.esta_liberado();
+    end if;
 
-        if v_teto > 0 and v_total > greatest(v_teto, v_limite) then
+    -- uma leitura só para as duas chaves, porque isto roda a cada comando
+    select coalesce(max(valor::integer) filter (where chave = 'limite_transacao_padrao'), 5000),
+           coalesce(max(valor::integer) filter (where chave = 'registrar_acima_de'), 100)
+      into v_transacao, v_registrar
+      from guarda.config
+     where chave in ('limite_transacao_padrao', 'registrar_acima_de');
+
+    if v_limite is not null and v_transacao > 0 and not v_liberado then
+        v_soma  := 'guarda.soma_' || v_sufixo || '_' || tg_relid;
+        v_total := guarda.ler_contador(v_soma) + v_linhas;
+        perform set_config(v_soma, v_total::text, true);
+
+        if v_total > greatest(v_transacao, v_limite) then
             raise warning
                 'GUARDA bloqueou % em %.%: transação soma % linhas, limite %. usuário=% app=% pid=%',
-                tg_op, tg_table_schema, tg_table_name, v_total, greatest(v_teto, v_limite),
+                tg_op, tg_table_schema, tg_table_name, v_total, greatest(v_transacao, v_limite),
                 session_user,
                 coalesce(current_setting('application_name', true), '?'),
                 pg_backend_pid();
 
             raise exception
                 'GUARDA: a transação já soma % linhas de % em %.%, limite %. Bloqueado.',
-                v_total, tg_op, tg_table_schema, tg_table_name, greatest(v_teto, v_limite)
+                v_total, tg_op, tg_table_schema, tg_table_name, greatest(v_transacao, v_limite)
                 using
                     errcode = 'P0001',
                     detail  = 'Vários comandos pequenos, provavelmente um laço ou um ORM.',
@@ -348,8 +328,7 @@ begin
 
     -- Registra o que foi liberado na mão, e o que foi grande mesmo
     -- estando dentro do limite. O resto seria só ruído.
-    if not guarda.esta_liberado()
-       and v_linhas < guarda.num_config('registrar_acima_de', 100) then
+    if not v_liberado and v_linhas < v_registrar then
         return null;
     end if;
 
@@ -357,7 +336,7 @@ begin
         resultado, comando, esquema, tabela, linhas, limite, justificativa,
         ambiente, usuario, usuario_efetivo, aplicacao, host_cliente, pid
     ) values (
-        case when guarda.esta_liberado() then 'liberado' else 'permitido' end,
+        case when v_liberado then 'liberado' else 'permitido' end,
         tg_op, tg_table_schema, tg_table_name, v_linhas, v_limite, guarda.motivo(),
         guarda.txt_config('ambiente'), session_user, guarda.usuario_efetivo(),
         nullif(current_setting('application_name', true), ''),

@@ -83,7 +83,13 @@ def test_comando_desfeito_em_savepoint_nao_conta(clientes: Connection, dba: Conn
         clientes.execute("delete from app.cliente where id <= 500")
 
 
-@pytest.mark.parametrize("lixo", ["abc", "[]", '{"DELETE1": -5}', '{"DELETE1": "x"}', "{"])
-def test_lixo_na_soma_nao_quebra_o_comando(clientes: Connection, lixo: str) -> None:
-    clientes.execute("select set_config('guarda.acumulado', %s, false)", (lixo,))
-    clientes.execute("delete from app.cliente where id = 1")
+@pytest.mark.parametrize("lixo", ["abc", "-99999", "1.5", ""])
+def test_soma_forjada_nao_quebra_nem_fura(
+    clientes: Connection, dba: Connection, lixo: str
+) -> None:
+    limite(dba, 600)
+    oid = clientes.execute("select 'app.cliente'::regclass::oid").fetchone()
+    assert oid is not None
+    clientes.execute("select set_config(%s, %s, false)", (f"guarda.soma_delete_{oid[0]}", lixo))
+    with pytest.raises(RaiseException, match="soma"):
+        clientes.execute(LACO.format(inicio=1, fim=1000))
