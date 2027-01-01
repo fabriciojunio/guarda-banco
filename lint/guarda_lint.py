@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import contextlib
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -182,7 +184,7 @@ def resumir(original: str, offset: int, tamanho: int = 110) -> str:
 #   cru  texto original normalizado. Necessário para as poucas regras que
 #        precisam ler o valor de um literal, como o SET de uma variável.
 # ---------------------------------------------------------------------------
-Regra = tuple[str, str, object]
+Regra = tuple[str, str, Callable[..., "str | None"]]
 
 
 def _tem_where(cmd: str) -> bool:
@@ -240,12 +242,12 @@ def r_or_sem_parenteses(cmd: str, cru: str = "") -> str | None:
     if not m:
         return None
     condicao = m.group(1)
-    if re.search(r"\bor\b", condicao) and re.search(r"\band\b", condicao):
-        if "(" not in condicao:
-            return (
-                "WHERE mistura AND e OR sem parênteses. AND tem precedência sobre OR, "
-                "e o filtro provavelmente pega mais linhas do que você espera."
-            )
+    mistura = re.search(r"\bor\b", condicao) and re.search(r"\band\b", condicao)
+    if mistura and "(" not in condicao:
+        return (
+            "WHERE mistura AND e OR sem parênteses. AND tem precedência sobre OR, "
+            "e o filtro provavelmente pega mais linhas do que você espera."
+        )
     return None
 
 
@@ -479,10 +481,8 @@ def main(argv: list[str] | None = None) -> int:
     # as mensagens têm acento e o console do Windows costuma abrir em cp1252
     for fluxo in (sys.stdout, sys.stderr):
         if hasattr(fluxo, "reconfigure"):
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
-            except (ValueError, OSError):
-                pass
 
     arquivos = coletar_arquivos(args.caminhos)
     if not arquivos:

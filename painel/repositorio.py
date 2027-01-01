@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -207,18 +207,18 @@ class RepositorioSQL:
             cur.execute(self.SQL_EVENTOS.format(limite=limite))
             return [
                 Evento(
-                    ocorrido_em=str(l[0]),
-                    resultado=str(l[1]),
-                    comando=str(l[2]),
-                    esquema=None if l[3] is None else str(l[3]),
-                    tabela=None if l[4] is None else str(l[4]),
-                    linhas=None if l[5] is None else int(l[5]),
-                    limite=None if l[6] is None else int(l[6]),
-                    justificativa=None if l[7] is None else str(l[7]),
-                    usuario=None if l[8] is None else str(l[8]),
-                    aplicacao=None if l[9] is None else str(l[9]),
+                    ocorrido_em=str(linha[0]),
+                    resultado=str(linha[1]),
+                    comando=str(linha[2]),
+                    esquema=None if linha[3] is None else str(linha[3]),
+                    tabela=None if linha[4] is None else str(linha[4]),
+                    linhas=None if linha[5] is None else int(linha[5]),
+                    limite=None if linha[6] is None else int(linha[6]),
+                    justificativa=None if linha[7] is None else str(linha[7]),
+                    usuario=None if linha[8] is None else str(linha[8]),
+                    aplicacao=None if linha[9] is None else str(linha[9]),
                 )
-                for l in cur.fetchall()
+                for linha in cur.fetchall()
             ]
 
     # -- escrita ----------------------------------------------------------
@@ -269,10 +269,8 @@ class RepositorioSQL:
             )
 
     def fechar(self) -> None:
-        try:
+        with suppress(Exception):
             self.conexao.close()
-        except Exception:
-            pass
 
 
 # ---------------------------------------------------------------------------
@@ -346,7 +344,7 @@ class RepositorioPostgres(RepositorioSQL):
 
 
 # ---------------------------------------------------------------------------
-# MySQL e MariaDB
+# MySQL
 # ---------------------------------------------------------------------------
 class RepositorioMySQL(RepositorioSQL):
     engine = "mysql"
@@ -627,7 +625,7 @@ def criar(engine: str, dsn: str | None) -> Repositorio:
 
     if engine in ("postgresql", "postgres", "pg"):
         return RepositorioPostgres.conectar(dsn)
-    if engine in ("mysql", "mariadb"):
+    if engine == "mysql":
         return RepositorioMySQL.conectar(dsn)
     if engine in ("sqlserver", "mssql"):
         return RepositorioSQLServer.conectar(dsn)

@@ -17,6 +17,7 @@ psql / sqlcmd / mysql. Ver ferramentas/postgres-local.ps1 e o README.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -41,11 +42,11 @@ def rodar(nome: str, pasta: Path, modulos: list[str]) -> tuple[str, bool, str]:
         errors="replace",
     )
     saida = (processo.stderr or "") + (processo.stdout or "")
-    ultima = [l for l in saida.strip().splitlines() if l.strip()]
+    ultima = [linha for linha in saida.strip().splitlines() if linha.strip()]
     resumo = ultima[-1] if ultima else "sem saída"
 
     # unittest põe a contagem numa linha do tipo "Ran 40 tests in 0.013s"
-    contagem = next((l for l in ultima if l.startswith("Ran ")), "")
+    contagem = next((linha for linha in ultima if linha.startswith("Ran ")), "")
     if contagem:
         resumo = f"{contagem.strip()} -> {resumo}"
 
@@ -55,10 +56,8 @@ def rodar(nome: str, pasta: Path, modulos: list[str]) -> tuple[str, bool, str]:
 def main() -> int:
     for fluxo in (sys.stdout, sys.stderr):
         if hasattr(fluxo, "reconfigure"):
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
-            except (ValueError, OSError):
-                pass
 
     tem_dsn = bool(os.environ.get("GUARDA_DSN"))
     print(f"guarda-banco: rodando os testes (GUARDA_DSN {'definida' if tem_dsn else 'ausente'})\n")

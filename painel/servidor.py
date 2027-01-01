@@ -27,6 +27,8 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import contextlib
+
 import repositorio as repo  # noqa: E402
 
 PASTA = Path(__file__).resolve().parent
@@ -267,24 +269,28 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
 
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, endereco: tuple[str, int], estado: Estado) -> None:
+        self.estado = estado
+        super().__init__(endereco, type("HandlerConfigurado", (Handler,), {"estado": estado}))
+
+
 def criar_servidor(
     repositorio,
     host: str = "127.0.0.1",
     porta: int = 8777,
     somente_leitura: bool = False,
     quem: str | None = None,
-) -> ThreadingHTTPServer:
+) -> Servidor:
     estado = Estado(
         repositorio=repositorio,
         somente_leitura=somente_leitura,
         quem=quem or _quem_sou_eu(),
         nomes=NOMES_LOCAIS | {host.lower()},
     )
-    classe = type("HandlerConfigurado", (Handler,), {"estado": estado})
-    servidor = ThreadingHTTPServer((host, porta), classe)
-    servidor.daemon_threads = True
-    servidor.estado = estado  # type: ignore[attr-defined]
-    return servidor
+    return Servidor((host, porta), estado)
 
 
 def _quem_sou_eu() -> str:
@@ -317,10 +323,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for fluxo in (sys.stdout, sys.stderr):
         if hasattr(fluxo, "reconfigure"):
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
-            except (ValueError, OSError):
-                pass
 
     try:
         repositorio = repo.criar(args.engine, args.dsn)

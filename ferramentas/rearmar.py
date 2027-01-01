@@ -30,9 +30,13 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "painel"))
+
+import contextlib
 
 import repositorio as repo  # noqa: E402
 
@@ -347,13 +351,16 @@ class VigiaSQLServer:
         self.conexao.commit()
 
 
-VIGIAS = {
-    "postgresql": (VigiaPostgres, repo.RepositorioPostgres),
-    "postgres": (VigiaPostgres, repo.RepositorioPostgres),
-    "mysql": (VigiaMySQL, repo.RepositorioMySQL),
-    "mariadb": (VigiaMySQL, repo.RepositorioMySQL),
-    "sqlserver": (VigiaSQLServer, repo.RepositorioSQLServer),
-    "mssql": (VigiaSQLServer, repo.RepositorioSQLServer),
+POSTGRES = (VigiaPostgres, repo.RepositorioPostgres.conectar)
+MYSQL = (VigiaMySQL, repo.RepositorioMySQL.conectar)
+SQLSERVER = (VigiaSQLServer, repo.RepositorioSQLServer.conectar)
+
+VIGIAS: dict[str, tuple[Callable[..., Any], Callable[[str], repo.RepositorioSQL]]] = {
+    "postgresql": POSTGRES,
+    "postgres": POSTGRES,
+    "mysql": MYSQL,
+    "sqlserver": SQLSERVER,
+    "mssql": SQLSERVER,
 }
 
 
@@ -361,8 +368,8 @@ def criar_vigia(engine: str, dsn: str):
     engine = (engine or "").lower()
     if engine not in VIGIAS:
         raise repo.ErroDeUso(f"Engine desconhecida: {engine}")
-    classe_vigia, classe_repo = VIGIAS[engine]
-    repositorio = classe_repo.conectar(dsn)
+    classe_vigia, conectar = VIGIAS[engine]
+    repositorio = conectar(dsn)
     return classe_vigia(repositorio.conexao), repositorio
 
 
@@ -381,10 +388,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for fluxo in (sys.stdout, sys.stderr):
         if hasattr(fluxo, "reconfigure"):
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
-            except (ValueError, OSError):
-                pass
 
     dsn = args.dsn or os.environ.get("GUARDA_DSN", "")
     if not dsn:
