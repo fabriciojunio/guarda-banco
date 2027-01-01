@@ -26,6 +26,14 @@ def test_nomes_locais_continuam_entrando(painel, host):
     assert painel.pedir("GET", "/api/estado", Host=f"{host}:{painel.porta}").status == 200
 
 
+def test_escrita_vinda_de_outra_origem_e_recusada(painel):
+    resposta = painel.pedir(
+        "POST", "/api/tabela", alvo(ativo=False), Origin="https://atacante.example"
+    )
+    assert resposta.status == 403
+    assert painel.tabela("cliente").ativo
+
+
 def test_token_com_acento_e_recusado_sem_derrubar_o_pedido(painel):
     resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=False), X_Guarda_Token="ção")
     assert resposta.status == 403

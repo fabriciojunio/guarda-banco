@@ -107,6 +107,11 @@ class Handler(BaseHTTPRequestHandler):
         if nome not in self.estado.nomes:
             raise Recusado(421, "Abra o painel por http://127.0.0.1 ou http://localhost.")
 
+    def _conferir_origem(self) -> None:
+        origem = self.headers.get("Origin")
+        if origem is not None and urlparse(origem).netloc != self.headers.get("Host"):
+            raise Recusado(403, "Alteração pedida por outra página.")
+
     def _conferir_token(self) -> None:
         # em bytes: compare_digest recusa texto com acento e viraria erro 500
         enviado = self.headers.get("X-Guarda-Token", "").encode("utf-8", "replace")
@@ -146,6 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             self._conferir_host()
             if self.estado.somente_leitura:
                 return self._erro(403, "Painel aberto em modo somente leitura.")
+            self._conferir_origem()
             self._conferir_token()
 
             if caminho == "/api/tabela":
