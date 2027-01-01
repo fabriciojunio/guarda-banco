@@ -71,7 +71,7 @@ BEGIN
         id              bigint IDENTITY(1,1) PRIMARY KEY,
         ocorrido_em     datetime2(3)   NOT NULL CONSTRAINT evento_data_padrao DEFAULT SYSDATETIME(),
         resultado       varchar(15)    NOT NULL,
-        comando         varchar(30)    NOT NULL,
+        comando         nvarchar(300)  NOT NULL,
         esquema         sysname        NULL,
         tabela          sysname        NULL,
         linhas          bigint         NULL,
@@ -100,6 +100,8 @@ BEGIN
     ALTER TABLE guarda.evento ALTER COLUMN resultado varchar(15) NOT NULL;
     ALTER TABLE guarda.evento ADD CONSTRAINT evento_resultado_ck
         CHECK (resultado IN ('permitido', 'liberado', 'bloqueado', 'configuracao'));
+    -- cabe "PAINEL CONFIG chave=valor", que o painel grava
+    ALTER TABLE guarda.evento ALTER COLUMN comando nvarchar(300) NOT NULL;
 END
 GO
 
@@ -293,7 +295,7 @@ GO
    --------------------------------------------------------------------- */
 CREATE OR ALTER PROCEDURE guarda.registrar
     @resultado     varchar(15),
-    @comando       varchar(30),
+    @comando       nvarchar(300),
     @esquema       sysname       = NULL,
     @tabela        sysname       = NULL,
     @linhas        bigint        = NULL,
