@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import codecs
 import contextlib
 import json
 import re
@@ -493,12 +494,20 @@ def coletar_arquivos(caminhos: list[str]) -> list[Path]:
     for bruto in caminhos:
         p = Path(bruto)
         if p.is_dir():
-            arquivos.extend(sorted(p.rglob("*.sql")))
+            arquivos.extend(sorted(a for a in p.rglob("*") if a.suffix.lower() == ".sql"))
         elif p.is_file():
             arquivos.append(p)
         else:
-            print(f"guarda-lint: caminho não encontrado: {bruto}", file=sys.stderr)
+            raise FileNotFoundError(bruto)
     return arquivos
+
+
+def ler(arquivo: Path) -> str:
+    """O SSMS salva em UTF-16, e o Bloco de Notas põe marca de ordem."""
+    dados = arquivo.read_bytes()
+    if dados.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return dados.decode("utf-16", errors="replace")
+    return dados.decode("utf-8-sig", errors="replace")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -527,14 +536,19 @@ def main(argv: list[str] | None = None) -> int:
             with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
 
-    arquivos = coletar_arquivos(args.caminhos)
+    try:
+        arquivos = coletar_arquivos(args.caminhos)
+    except FileNotFoundError as e:
+        # sair com 0 daria verde no CI sem ter lido nada
+        print(f"guarda-lint: caminho não encontrado: {e}", file=sys.stderr)
+        return 2
     if not arquivos:
         print("guarda-lint: nenhum arquivo .sql para analisar", file=sys.stderr)
         return 0
 
     todos: list[Achado] = []
     for arquivo in arquivos:
-        texto = arquivo.read_text(encoding="utf-8", errors="replace")
+        texto = ler(arquivo)
         todos.extend(analisar(texto, str(arquivo), args.dialeto))
 
     if args.so_erros:
