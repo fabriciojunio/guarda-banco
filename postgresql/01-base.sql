@@ -49,6 +49,25 @@ insert into guarda.config (chave, valor, descricao) values
      'Se não, os event triggers de DDL param de bloquear (continuam registrando).')
 on conflict (chave) do nothing;
 
+-- Valor inválido é recusado na hora da gravação. Sem isso, um "5 mil"
+-- digitado no limite só apareceria como erro em todo DELETE do banco.
+do $$
+begin
+    if not exists (select 1 from pg_constraint where conname = 'config_valor_valido') then
+        alter table guarda.config add constraint config_valor_valido check (
+            case
+                when chave in ('limite_delete_padrao', 'limite_update_padrao',
+                               'registrar_acima_de')
+                    then valor ~ '^[0-9]{1,9}$'
+                when chave in ('exigir_justificativa', 'proteger_ddl')
+                    then valor in ('sim', 'nao')
+                else true
+            end
+        );
+    end if;
+end;
+$$;
+
 -- ---------------------------------------------------------------------
 -- Política por tabela. Tabela sem linha aqui usa os padrões globais.
 -- ---------------------------------------------------------------------
@@ -181,7 +200,7 @@ security definer
 set search_path = pg_catalog, guarda
 as $$
 begin
-    if guarda.txt_config('exigir_justificativa') = 'sim'
+    if coalesce(guarda.txt_config('exigir_justificativa'), 'sim') = 'sim'
        and (p_motivo is null or length(btrim(p_motivo)) < 15) then
         raise exception 'GUARDA: informe um motivo com pelo menos 15 caracteres.'
             using hint = 'Exemplo: SELECT guarda.liberar(''expurgo LGPD ticket 4821'');';
