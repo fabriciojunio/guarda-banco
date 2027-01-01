@@ -3,6 +3,8 @@
 *[Read this in English](README.en.md)*
 
 [![testes](https://github.com/fabriciojunio/guarda-banco/actions/workflows/testes.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/testes.yml)
+[![qualidade](https://github.com/fabriciojunio/guarda-banco/actions/workflows/qualidade.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/qualidade.yml)
+[![segurança](https://github.com/fabriciojunio/guarda-banco/actions/workflows/seguranca.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/seguranca.yml)
 
 Proteção contra `DELETE` e `UPDATE` acidentais dentro do servidor de banco.
 
@@ -64,18 +66,49 @@ Nem tudo dá em todo banco. O que muda:
 | DDL destrutivo | event trigger | DDL trigger | só privilégio |
 | Tabela nova adotada sozinha | sim | sim | não, rode o gerador |
 | Bloqueio fica auditado | log do servidor | tabela | não, precisa de plugin |
+| Liberação pode ser forjada | não, é assinada | não, é assinada | **sim**, é variável de sessão |
+| Soma o que foi apagado na transação | sim, 5.000 linhas por padrão | não | não |
 
 O PostgreSQL é o mais completo dos três, por causa dos event triggers e
 das triggers de statement. O MySQL é o mais limitado, e vale ler
 [docs/limitacoes.md](docs/limitacoes.md) antes de prometer proteção para a
 equipe.
 
-Sobre o que já rodou de verdade: PostgreSQL 14, 16 e 18 e MySQL 8.4 são
-exercitados na CI a cada push, com o teste de aceitação rodando dentro do
-banco. **A parte de SQL Server ainda não foi executada em um servidor de
-verdade**, porque não há imagem prática para rodar na CI e eu não tinha uma
-instância à mão: ela está escrita e revisada, mas rode o
-`sqlserver/90-teste-aceitacao.sql` em homologação antes de confiar nela.
+Os três rodam de verdade na CI a cada push: PostgreSQL 13 a 18, MySQL 8.4 e
+SQL Server 2022, com o teste de aceitação dentro do banco e uma bateria de
+ataques por fora.
+
+## Quanto custa
+
+Medido no PostgreSQL 17, num notebook com Windows, 100 mil linhas, mediana de 7
+repetições ([custo.json](docs/medidas/custo.json)):
+
+| Operação | Sem o guard | Com o guard |
+|----------|------------:|------------:|
+| Apagar 100 mil linhas de uma vez | 0,23 µs por linha | 5,12 µs por linha |
+| Alterar 100 mil linhas de uma vez | 2,71 µs por linha | 6,79 µs por linha |
+| Alterar uma linha | 6,3 µs | 40,2 µs |
+
+Na tela de um sistema, 34 milionésimos de segundo a mais não aparecem. Numa
+carga que apaga milhões de linhas, aparecem: meio minuto a cada 6 milhões. Por
+isso a carga noturna merece política própria.
+
+## Limite que sai do histórico
+
+Limite chutado dá errado dos dois jeitos: baixo demais, o time libera tudo sem
+ler; alto demais, não protege. A etapa `06-analise.sql` lê a auditoria dos
+últimos 90 dias e diz onde o número não combina com o uso:
+
+```sql
+SELECT * FROM guarda.sugestao_limite;
+
+-- o que um limite de 2000 teria bloqueado nesse histórico?
+SELECT * FROM guarda.simular_limite('public', 'pedido', 'UPDATE', 2000);
+```
+
+Ela sugere subir quando a mesma tabela foi liberada em pelo menos três dias
+diferentes, e descer quando o maior comando em vinte ou mais nem chegou à metade
+do limite. É sugestão: quem aplica é uma pessoa, com motivo.
 
 Uma coisa que a CI mostrou e vale saber antes de instalar no MySQL: o
 `sql_safe_updates` barra `DELETE` e `UPDATE` sem `WHERE` com chave **antes**
@@ -89,7 +122,7 @@ no MySQL o expurgo grande sempre sai em lote. Está explicado em
 um `90-teste-aceitacao.sql` que cria um esquema próprio, tenta uns quinze
 acidentes clássicos e diz o que passou.
 
-### PostgreSQL 10+
+### PostgreSQL 13 ou superior
 
 ```bash
 psql -h host -U postgres -d seu_banco -f postgresql/01-base.sql
@@ -99,6 +132,9 @@ psql -h host -U postgres -d seu_banco -f postgresql/04-instalador.sql
 
 # leia antes, este arquivo é receita e mexe em papéis
 psql -h host -U postgres -d seu_banco -f postgresql/05-papeis.sql
+
+# opcional: sugere limites a partir do histórico de auditoria
+psql -h host -U postgres -d seu_banco -f postgresql/06-analise.sql
 
 # proteger as tabelas
 psql -h host -U postgres -d seu_banco -c "SELECT * FROM guarda.instalar_esquema('public')"
@@ -121,7 +157,7 @@ sqlcmd -S servidor -d seu_banco -Q "EXEC guarda.instalar_banco"
 sqlcmd -S servidor -d seu_banco -Q "SELECT * FROM guarda.sem_protecao"
 ```
 
-### MySQL 8.0 / MariaDB 10.5+
+### MySQL 8.0.30 ou superior
 
 Use o cliente `mysql` ou uma ferramenta que respeite `DELIMITER`.
 
@@ -157,7 +193,7 @@ O que sustenta isso:
 |--------------------------|--------------|
 | Servidor reiniciou | Trigger e política moram no catálogo do banco, não em memória. Testado com reinício de verdade. |
 | Alguém criou uma tabela nova | PostgreSQL e SQL Server adotam na hora, por trigger de DDL. MySQL não tem isso, e por isso existe o watchdog. |
-| Alguém tentou remover ou desabilitar a trigger | Bloqueado em PostgreSQL e SQL Server, e registrado. Casos B8 do teste de aceitação. |
+| Alguém tentou remover ou desabilitar a trigger | Bloqueado em PostgreSQL e SQL Server. Exceção: no SQL Server, o comando avulso `DISABLE TRIGGER` não gera evento de DDL, e quem percebe é o watchdog. |
 | Liberação esquecida ligada | Impossível: `guarda.liberar()` vale só na transação atual (PostgreSQL) ou expira em 60 segundos (SQL Server e MySQL). Fechar sozinha é o padrão. |
 | Sessão nova, conexão nova, cliente diferente | Irrelevante. A proteção é do servidor, não da sessão. |
 | Alguém removeu na marra, com superusuário | O watchdog devolve na próxima passada e deixa rastro na auditoria. |
@@ -250,9 +286,14 @@ auditando, só para de bloquear. Para remover de verdade existe o
 python lint/guarda_lint.py migracoes/
 
 # no repositório do projeto
-cp lint/pre-commit .git/hooks/pre-commit
+git config guarda.lint /caminho/do/guarda-banco/lint/guarda_lint.py
+cp /caminho/do/guarda-banco/lint/pre-commit .git/hooks/pre-commit
 chmod +x .git/hooks/pre-commit
 ```
+
+O hook lê o que está indo para o commit, e não o arquivo do disco, e recusa o
+commit se não conseguir rodar. Cada banco tem seu dialeto (`--dialeto
+postgresql`, `sqlserver` ou `mysql`); sem a opção, ele tenta adivinhar.
 
 Só precisa de Python 3.10 ou superior, nada de dependência externa. No
 console do Windows, `chcp 65001` deixa os acentos legíveis.
@@ -260,12 +301,13 @@ console do Windows, `chcp 65001` deixa os acentos legíveis.
 ## Testes
 
 ```bash
-# tudo que não precisa de banco
-python ferramentas/testar.py
+pip install --require-hashes -r requisitos/dev.txt
 
-# com banco, roda também a integração do painel
-export GUARDA_DSN="host=127.0.0.1 port=5432 dbname=lojateste user=postgres"
-python ferramentas/testar.py
+pytest testes/lint testes/painel testes/ferramentas     # sem banco
+
+# com um servidor de TESTE: cada teste cria o próprio banco e apaga no fim
+export GUARDA_DSN="host=127.0.0.1 port=5432 dbname=postgres user=postgres"
+pytest testes/postgresql
 ```
 
 Para validar o SQL sem tocar em banco nenhum da empresa, existe um script
@@ -279,24 +321,22 @@ aceitação e derruba tudo no fim:
 
 Precisa dos binários do PostgreSQL (`scoop install postgresql`).
 
-O que está coberto hoje:
+| Pasta | Testes | O que prova |
+|-------|-------:|-------------|
+| `testes/postgresql` | 192 | limite, cascata, partição, transação, sessões ao mesmo tempo, falsificação de liberação, papéis |
+| `testes/painel` | 106 | ataques HTTP (outra origem, DNS rebinding, pedido torto), validação, contraste das cores |
+| `testes/lint` | 76 | regras, dialetos e os pontos cegos que já existiram |
+| `testes/sqlserver` | 33 | ataques com o servidor de verdade |
+| `testes/mysql` | 17 | ataques com o servidor de verdade |
+| `testes/ferramentas` | 6 | watchdog |
 
-| Suíte | Testes | Precisa de banco |
-|-------|--------|------------------|
-| Linter | 40 | não |
-| Painel, HTTP e validações | 35 | não |
-| Painel, integração | 8 | sim |
-| Aceitação PostgreSQL, dentro do banco | 17 casos | sim, roda na CI em 14, 16 e 18 |
-| Aceitação MySQL, dentro do banco | 12 casos | sim, roda na CI em 8.4 |
-| Aceitação SQL Server, dentro do banco | 16 casos | sim, **não executado ainda** |
+Além deles, cada pasta de banco tem um `90-teste-aceitacao.sql`, que roda sem
+Python, do jeito que o DBA vai rodar: 17 casos no PostgreSQL, 16 no SQL Server e
+12 no MySQL.
 
-O teste de integração do painel é o que fecha o ciclo: desativa pela API,
-confirma que o `DELETE` grande passa a ser aceito pelo banco, reativa e
-confirma que volta a bloquear. É a única forma de provar que o botão da
-tela mexe na proteção de verdade.
-
-A CI ([.github/workflows/testes.yml](.github/workflows/testes.yml)) roda
-tudo isso em PostgreSQL 14, 16 e 18 e em MySQL 8.4.
+O teste que fecha o ciclo desliga uma tabela pelo painel, confirma que o
+`DELETE` grande passa a ser aceito pelo banco, religa e confirma que volta a
+bloquear. É a única forma de provar que o botão mexe na proteção de verdade.
 
 ## Ajuste
 
@@ -310,7 +350,7 @@ Limite por tabela, que é o ajuste que você vai usar de verdade:
 
 ```sql
 INSERT INTO guarda.politica (esquema, tabela, limite_delete, limite_update, observacao)
-VALUES ('public', 'log_acesso', 10000, 500, 'tabela de log, expurgo diario em lotes');
+VALUES ('public', 'log_acesso', 10000, 500, 'tabela de log, expurgo diário em lotes');
 ```
 
 Desligar em uma tabela, de propósito e com rastro:
@@ -326,9 +366,9 @@ Três coisas que decidem se isso vai funcionar ou virar piada interna:
 
 1. **Rodar o teste de aceitação em homologação.** Não confie no README,
    confie na saída do teste no seu ambiente.
-2. **Medir o custo.** A trigger roda por linha afetada. Meça um `DELETE`
-   típico antes e depois. Se o seu ETL noturno apaga milhões de linhas,
-   trate essas tabelas na política antes de ligar em produção.
+2. **Medir o custo.** A trigger roda por linha afetada. Meça no seu servidor
+   com `ferramentas/medir_custo.py`. Se o seu ETL noturno apaga milhões de
+   linhas, trate essas tabelas na política antes de ligar em produção.
 3. **Combinar a válvula de escape.** Se as pessoas não souberem como
    liberar quando é legítimo, em uma semana alguém pede para desligar tudo.
    [docs/operacao.md](docs/operacao.md) serve para colar no canal do time.
@@ -338,14 +378,19 @@ Três coisas que decidem se isso vai funcionar ou virar piada interna:
 ```
 docs/
   catalogo-incidentes.md   os 27 erros levantados e onde cada um é pego
+  implantacao.md           roteiro para levar à empresa, começando sem bloquear
   operacao.md              runbook: liberar, investigar, ajustar, rotina semanal
   limitacoes.md            o que não pega e quem passa por cima
-postgresql/                01 a 05, teste de aceitação, desinstalação
+  adr/                     as decisões de projeto e o que foi descartado
+  DESIGN.md                regras e cores do painel
+  medidas/                 resultado do medidor de custo
+postgresql/                01 a 06, teste de aceitação, desinstalação
 sqlserver/                 01 a 04, teste de aceitação, desinstalação
 mysql/                     01 a 04, teste, desinstalação, regras de ProxySQL
-painel/                    servidor.py, index.html, repositorio.py, testes
-lint/                      guarda_lint.py, testes, hook de pre-commit
-ferramentas/               testar.py, postgres-local.ps1
+painel/                    servidor.py, index.html, repositorio.py
+lint/                      guarda_lint.py, hook de pre-commit
+ferramentas/               rearmar.py (watchdog), medir_custo.py, postgres-local.ps1
+testes/                    uma pasta por assunto
 ```
 
 ## O que isto não é
