@@ -31,15 +31,27 @@ import repositorio as repo  # noqa: E402
 
 PASTA = Path(__file__).resolve().parent
 TAMANHO_MAXIMO_CORPO = 64 * 1024
+NOMES_LOCAIS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class Recusado(Exception):
+    """Pedido que não chega ao repositório. Vira o status indicado."""
+
+    def __init__(self, status: int, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.status = status
 
 
 class Estado:
     """Tudo que o handler precisa, montado uma vez no start."""
 
-    def __init__(self, repositorio, somente_leitura: bool, quem: str) -> None:
+    def __init__(
+        self, repositorio, somente_leitura: bool, quem: str, nomes: frozenset[str] = NOMES_LOCAIS
+    ) -> None:
         self.repositorio = repositorio
         self.somente_leitura = somente_leitura
         self.quem = quem
+        self.nomes = nomes
         self.token = secrets.token_urlsafe(24)
 
 
@@ -82,6 +94,19 @@ class Handler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise repo.ErroDeUso("Corpo da requisição não é JSON válido.") from None
 
+    def _conferir_host(self) -> None:
+        """Só atende por nome conhecido, senão DNS rebinding lê o painel.
+
+        O site do atacante passa a resolver para 127.0.0.1 depois de aberto
+        e vira "mesma origem" para o navegador. O Host denuncia.
+        """
+        try:
+            nome = urlparse(f"//{self.headers.get('Host', '')}").hostname
+        except ValueError:
+            nome = None
+        if nome not in self.estado.nomes:
+            raise Recusado(421, "Abra o painel por http://127.0.0.1 ou http://localhost.")
+
     def _conferir_token(self) -> None:
         enviado = self.headers.get("X-Guarda-Token", "")
         if not secrets.compare_digest(enviado, self.estado.token):
@@ -96,6 +121,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         caminho = urlparse(self.path).path
         try:
+            self._conferir_host()
             if caminho in ("/", "/index.html"):
                 return self._pagina()
             if caminho == "/api/estado":
@@ -105,6 +131,8 @@ class Handler(BaseHTTPRequestHandler):
             if caminho == "/api/eventos":
                 return self._api_eventos()
             return self._erro(404, "Rota não encontrada.")
+        except Recusado as e:
+            return self._erro(e.status, str(e))
         except repo.ErroDeUso as e:
             return self._erro(400, str(e))
         except Exception:
@@ -114,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         caminho = urlparse(self.path).path
         try:
+            self._conferir_host()
             if self.estado.somente_leitura:
                 return self._erro(403, "Painel aberto em modo somente leitura.")
             self._conferir_token()
@@ -123,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
             if caminho == "/api/config":
                 return self._api_salvar_config()
             return self._erro(404, "Rota não encontrada.")
+        except Recusado as e:
+            return self._erro(e.status, str(e))
         except repo.ErroDeUso as e:
             return self._erro(400, str(e))
         except Exception:
@@ -221,6 +252,7 @@ def criar_servidor(
         repositorio=repositorio,
         somente_leitura=somente_leitura,
         quem=quem or _quem_sou_eu(),
+        nomes=NOMES_LOCAIS | {host.lower()},
     )
     classe = type("HandlerConfigurado", (Handler,), {"estado": estado})
     servidor = ThreadingHTTPServer((host, porta), classe)

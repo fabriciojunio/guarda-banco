@@ -11,6 +11,21 @@ def alvo(**extra):
     return {"esquema": "public", "tabela": "cliente", "motivo": MOTIVO, **extra}
 
 
+@pytest.mark.parametrize("host", ["atacante.example", "127.0.0.1.atacante.example", ""])
+@pytest.mark.parametrize("caminho", ["/", "/api/tabelas"])
+def test_site_de_fora_nao_le_o_painel_por_dns_rebinding(painel, host, caminho):
+    """O nome do atacante passa a apontar para 127.0.0.1 depois da página
+    aberta. Para o navegador é a mesma origem, e o token iria junto."""
+    resposta = painel.pedir("GET", caminho, Host=host)
+    assert resposta.status == 421
+    assert painel.token not in resposta.corpo
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
+def test_nomes_locais_continuam_entrando(painel, host):
+    assert painel.pedir("GET", "/api/estado", Host=f"{host}:{painel.porta}").status == 200
+
+
 def test_nome_de_tabela_com_html_sai_como_dado(painel):
     malicioso = '<img src=x onerror="alert(1)">'
     resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=True, tabela=malicioso))
