@@ -108,9 +108,9 @@ BEGIN
 
     IF LEN(@sql) > 0
     BEGIN
-        EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+        EXEC guarda.manutencao 1;
         EXEC sys.sp_executesql @sql;
-        EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+        EXEC guarda.manutencao 0;
     END
 END
 GO
@@ -169,9 +169,9 @@ BEGIN
       JOIN sys.schemas s ON s.schema_id = t.schema_id
      WHERE tr.name LIKE 'guarda[_]dml[_]%';
 
-    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+    EXEC guarda.manutencao 1;
     IF LEN(@sql) > 0 EXEC sys.sp_executesql @sql;
-    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+    EXEC guarda.manutencao 0;
 END
 GO
 

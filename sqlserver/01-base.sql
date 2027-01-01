@@ -136,6 +136,38 @@ END
 GO
 
 /* ---------------------------------------------------------------------
+   Assinatura do estado de sessão
+
+   SESSION_CONTEXT aceita escrita de qualquer usuário, então a liberação
+   não pode ser só uma data: bastaria gravar 2099 e seguir sem motivo nem
+   registro. Junto da data vai um resumo que só as rotinas do guarda
+   calculam, amarrado à sessão, ao prazo e ao motivo.
+   --------------------------------------------------------------------- */
+IF OBJECT_ID('guarda.segredo') IS NULL
+CREATE TABLE guarda.segredo (
+    unico bit           NOT NULL CONSTRAINT segredo_pk PRIMARY KEY
+                                 CONSTRAINT segredo_unico DEFAULT (1)
+                                 CONSTRAINT segredo_unico_ck CHECK (unico = 1),
+    valor varbinary(32) NOT NULL
+);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM guarda.segredo)
+    INSERT INTO guarda.segredo (valor) VALUES (CRYPT_GEN_RANDOM(32));
+GO
+
+CREATE OR ALTER FUNCTION guarda.assinar (@uso varchar(20), @valor nvarchar(500))
+RETURNS varbinary(32)
+AS
+BEGIN
+    DECLARE @segredo varbinary(32) = (SELECT valor FROM guarda.segredo);
+    DECLARE @dados varbinary(8000) = CONVERT(varbinary(8000),
+        CONCAT(@uso, N'|', @@SPID, N'|', @valor));
+    RETURN HASHBYTES('SHA2_256', @segredo + HASHBYTES('SHA2_256', @segredo + @dados));
+END
+GO
+
+/* ---------------------------------------------------------------------
    Válvula de escape
 
    SESSION_CONTEXT vale para a conexão inteira, não para a transação.
@@ -157,8 +189,12 @@ BEGIN
     DECLARE @janela int = guarda.num_config('janela_liberacao_seg', 60);
     DECLARE @ate datetime2(3) = DATEADD(SECOND, @janela, SYSUTCDATETIME());
 
+    DECLARE @assinatura varbinary(32) =
+        guarda.assinar('liberar', CONCAT(CONVERT(varchar(30), @ate, 126), N'|', @motivo));
+
     EXEC sys.sp_set_session_context @key = N'guarda_liberado_ate', @value = @ate;
     EXEC sys.sp_set_session_context @key = N'guarda_motivo',       @value = @motivo;
+    EXEC sys.sp_set_session_context @key = N'guarda_assinatura',   @value = @assinatura;
 
     DECLARE @aviso nvarchar(300) = CONCAT(
         N'Liberado por ', @janela, N' segundos. Rode em transação explícita ',
@@ -173,6 +209,7 @@ BEGIN
     SET NOCOUNT ON;
     EXEC sys.sp_set_session_context @key = N'guarda_liberado_ate', @value = NULL;
     EXEC sys.sp_set_session_context @key = N'guarda_motivo',       @value = NULL;
+    EXEC sys.sp_set_session_context @key = N'guarda_assinatura',   @value = NULL;
 END
 GO
 
@@ -181,7 +218,39 @@ RETURNS bit
 AS
 BEGIN
     DECLARE @ate datetime2(3) = TRY_CONVERT(datetime2(3), SESSION_CONTEXT(N'guarda_liberado_ate'));
-    IF @ate IS NOT NULL AND @ate > SYSUTCDATETIME() RETURN 1;
+    IF @ate IS NULL OR @ate <= SYSUTCDATETIME() RETURN 0;
+
+    DECLARE @motivo nvarchar(400) = TRY_CONVERT(nvarchar(400), SESSION_CONTEXT(N'guarda_motivo'));
+    IF TRY_CONVERT(varbinary(32), SESSION_CONTEXT(N'guarda_assinatura'))
+       = guarda.assinar('liberar', CONCAT(CONVERT(varchar(30), @ate, 126), N'|', @motivo))
+        RETURN 1;
+    RETURN 0;
+END
+GO
+
+/* ---------------------------------------------------------------------
+   Manutenção do próprio guarda
+
+   Com ela ligada o DDL trigger sai da frente. Só para instalar, remover
+   e atualizar o guarda. Ver quem pode chamar em 04-permissoes.sql.
+   --------------------------------------------------------------------- */
+CREATE OR ALTER PROCEDURE guarda.manutencao
+    @ligar bit
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @assinatura varbinary(32) =
+        CASE WHEN @ligar = 1 THEN guarda.assinar('manutencao', N'') END;
+    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = @assinatura;
+END
+GO
+
+CREATE OR ALTER FUNCTION guarda.em_manutencao ()
+RETURNS bit
+AS
+BEGIN
+    IF TRY_CONVERT(varbinary(32), SESSION_CONTEXT(N'guarda_manutencao'))
+       = guarda.assinar('manutencao', N'') RETURN 1;
     RETURN 0;
 END
 GO

@@ -28,6 +28,11 @@ DENY INSERT, UPDATE, DELETE ON guarda.config    TO app_leitura, app_escrita;
 DENY INSERT, UPDATE, DELETE ON guarda.politica  TO app_leitura, app_escrita;
 DENY UPDATE, DELETE         ON guarda.evento    TO app_leitura, app_escrita;
 
+-- o segredo que assina a liberação, e quem o usa
+DENY SELECT, INSERT, UPDATE, DELETE ON guarda.segredo TO app_leitura, app_escrita;
+DENY EXECUTE ON guarda.assinar    TO app_leitura, app_escrita;
+DENY EXECUTE ON guarda.manutencao TO app_leitura, app_escrita;
+
 -- instalar e desinstalar ligam o modo manutenção. Só DBA.
 DENY EXECUTE ON guarda.instalar          TO app_leitura, app_escrita;
 DENY EXECUTE ON guarda.desinstalar       TO app_leitura, app_escrita;

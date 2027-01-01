@@ -9,7 +9,7 @@
 SET NOCOUNT ON;
 GO
 
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+EXEC guarda.manutencao 1;
 GO
 
 IF OBJECT_ID('guarda.desinstalar_banco') IS NOT NULL EXEC guarda.desinstalar_banco;
@@ -30,7 +30,7 @@ SELECT s.name AS esquema, t.name AS tabela, tr.name AS trigger_nome
  WHERE tr.name LIKE 'guarda[_]dml[_]%';
 GO
 
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+EXEC guarda.manutencao 0;
 GO
 
 /* No servidor, se o trigger de DROP DATABASE foi criado:
@@ -56,12 +56,16 @@ DROP PROCEDURE guarda.registrar;
 DROP FUNCTION  guarda.limite;
 DROP FUNCTION  guarda.esta_liberado;
 DROP FUNCTION  guarda.motivo;
+DROP PROCEDURE guarda.manutencao;
+DROP FUNCTION  guarda.em_manutencao;
+DROP FUNCTION  guarda.assinar;
 DROP FUNCTION  guarda.eh_admin;
 DROP FUNCTION  guarda.txt_config;
 DROP FUNCTION  guarda.num_config;
 DROP TABLE     guarda.evento;
 DROP TABLE     guarda.politica;
 DROP TABLE     guarda.config;
+DROP TABLE     guarda.segredo;
 DROP SCHEMA    guarda;
 GO
 */

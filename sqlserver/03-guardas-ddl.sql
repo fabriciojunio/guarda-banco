@@ -21,7 +21,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF TRY_CONVERT(int, SESSION_CONTEXT(N'guarda_manutencao')) = 1 RETURN;
+    IF guarda.em_manutencao() = 1 RETURN;
 
     DECLARE @dados xml = EVENTDATA();
     DECLARE @evento  varchar(60)   = @dados.value('(/EVENT_INSTANCE/EventType)[1]', 'varchar(60)');

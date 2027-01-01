@@ -12,7 +12,7 @@
 SET NOCOUNT ON;
 GO
 
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+EXEC guarda.manutencao 1;
 GO
 
 IF OBJECT_ID('guarda_teste.item')      IS NOT NULL DROP TABLE guarda_teste.item;
@@ -22,7 +22,7 @@ IF OBJECT_ID('guarda_teste.resultado') IS NOT NULL DROP TABLE guarda_teste.resul
 IF SCHEMA_ID('guarda_teste') IS NULL EXEC('CREATE SCHEMA guarda_teste');
 GO
 
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+EXEC guarda.manutencao 0;
 GO
 
 CREATE TABLE guarda_teste.resultado (
@@ -222,7 +222,7 @@ GO
 /* ---------------------------------------------------------------------
    Limpeza
    --------------------------------------------------------------------- */
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+EXEC guarda.manutencao 1;
 GO
 DELETE FROM guarda.politica WHERE esquema = 'guarda_teste';
 DELETE FROM guarda.evento   WHERE esquema = 'guarda_teste';
@@ -234,5 +234,5 @@ DROP PROCEDURE guarda_teste.espera_bloqueio;
 DROP PROCEDURE guarda_teste.espera_sucesso;
 DROP SCHEMA guarda_teste;
 GO
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+EXEC guarda.manutencao 0;
 GO
