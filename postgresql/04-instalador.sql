@@ -261,5 +261,6 @@ revoke all on function guarda.desinstalar_esquema(text)       from public;
 drop event trigger if exists guarda_et_create;
 create event trigger guarda_et_create
     on ddl_command_end
-    when tag in ('CREATE TABLE')
+    -- CREATE SCHEMA entra porque aceita CREATE TABLE no mesmo comando
+    when tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE SCHEMA')
     execute procedure guarda.adotar_novas_tabelas();

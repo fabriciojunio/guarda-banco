@@ -175,7 +175,7 @@ begin
     for r in
         select objid, schema_name
           from pg_event_trigger_ddl_commands()
-         where command_tag = 'CREATE TABLE'
+         where command_tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
            and object_type in ('table')
            and coalesce(schema_name, '') not in ('guarda', 'pg_catalog', 'information_schema')
            and coalesce(schema_name, '') not like 'pg\_temp%'
