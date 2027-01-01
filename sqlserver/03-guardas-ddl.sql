@@ -96,6 +96,18 @@ BEGIN
 
     IF @esquema = N'guarda' RETURN;
 
+    /* SELECT INTO também chega aqui como CREATE_TABLE, mas antes de copiar
+       as linhas. Criar a trigger nesse instante muda a tabela no meio da
+       cópia e o comando inteiro falha com o erro 539. Quem adota a tabela
+       nesse caso é o vigia, na próxima passada. */
+    IF @dados.value('(/EVENT_INSTANCE/TSQLCommand/CommandText)[1]', 'nvarchar(max)')
+       NOT LIKE N'%CREATE%TABLE%'
+    BEGIN
+        PRINT CONCAT('GUARDA: ', @esquema, '.', @objeto, ' veio de SELECT INTO e está sem ',
+                     'proteção. Rode EXEC guarda.instalar ou espere o vigia.');
+        RETURN;
+    END
+
     BEGIN TRY
         EXEC guarda.instalar @esquema, @objeto;
     END TRY
