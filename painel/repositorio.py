@@ -279,10 +279,7 @@ class RepositorioPostgres(RepositorioSQL):
     SQL_TABELAS = """
         select n.nspname                          as esquema,
                c.relname                          as tabela,
-               exists (select 1 from pg_trigger t
-                        where t.tgrelid = c.oid
-                          and t.tgname like 'guarda\\_%'
-                          and not t.tgisinternal) as instalada,
+               guarda.esta_protegida(c.oid)       as instalada,
                coalesce(p.ativo, true)            as ativo,
                p.limite_delete,
                p.limite_update,
@@ -353,10 +350,11 @@ class RepositorioMySQL(RepositorioSQL):
     SQL_TABELAS = """
         select t.TABLE_SCHEMA,
                t.TABLE_NAME,
-               exists (select 1 from information_schema.TRIGGERS tr
-                        where tr.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA
-                          and tr.EVENT_OBJECT_TABLE  = t.TABLE_NAME
-                          and left(tr.TRIGGER_NAME, 7) = 'guarda_'),
+               (select count(distinct tr.EVENT_MANIPULATION) = 2
+                  from information_schema.TRIGGERS tr
+                 where tr.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA
+                   and tr.EVENT_OBJECT_TABLE  = t.TABLE_NAME
+                   and left(tr.TRIGGER_NAME, 7) = 'guarda_'),
                coalesce(p.ativo, 1),
                p.limite_delete,
                p.limite_update,
