@@ -40,12 +40,18 @@ as $$
            end;
 $$;
 
+-- Qualquer usuário consegue escrever nestas variáveis, então a leitura
+-- desconfia: texto que não é número, ou número negativo, vale zero.
 create or replace function guarda.ler_contador(p_chave text)
 returns bigint
 language sql
 stable
 as $$
-    select coalesce(nullif(current_setting(p_chave, true), ''), '0')::bigint;
+    select case
+               when current_setting(p_chave, true) ~ '^[0-9]{1,18}$'
+                   then current_setting(p_chave, true)::bigint
+               else 0
+           end;
 $$;
 
 -- ---------------------------------------------------------------------
@@ -88,6 +94,10 @@ $$;
 -- nível, a filha zeraria o contador do pai a cada linha em cascata e o
 -- limite nunca seria alcançado. Contando o nível, tudo que a cascata
 -- remove entra na mesma conta, que é o raio de destruição real.
+--
+-- pg_trigger_depth() = 1 quer dizer que o comando veio direto do cliente.
+-- Nesse caso o nível guardado na sessão é ignorado: quem preparou a
+-- variável antes, para o contador não ser zerado, não ganha nada.
 -- ---------------------------------------------------------------------
 create or replace function guarda.iniciar_comando()
 returns trigger
@@ -99,7 +109,11 @@ declare
     v_nivel_chave text := guarda.chave_nivel(tg_op);
     v_nivel       bigint;
 begin
-    v_nivel := guarda.ler_contador(v_nivel_chave) + 1;
+    if pg_trigger_depth() = 1 then
+        v_nivel := 1;
+    else
+        v_nivel := guarda.ler_contador(v_nivel_chave) + 1;
+    end if;
     perform set_config(v_nivel_chave, v_nivel::text, true);
 
     if v_nivel = 1 then
