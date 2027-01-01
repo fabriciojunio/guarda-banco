@@ -3,7 +3,7 @@
 -- Etapa 1 de 5: esquema, configuração, auditoria e válvula de escape
 --
 -- Execute como superusuário ou dono do banco.
--- Requer PostgreSQL 10 ou superior.
+-- Requer PostgreSQL 13 ou superior.
 -- =====================================================================
 
 create schema if not exists guarda;
@@ -125,6 +125,47 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------
+-- Assinatura do estado de sessão
+--
+-- A liberação mora em variável de sessão (GUC), e qualquer usuário pode
+-- escrever em variável com ponto no nome: SET guarda.liberado = 'sim'
+-- é um comando válido. Por isso o valor guardado não é "sim", é um
+-- resumo criptográfico que só as funções do guarda conseguem calcular.
+--
+-- O resumo inclui a transação, o processo e o motivo. Copiar o valor
+-- para outra transação, ou trocar o motivo depois de liberar, invalida.
+-- ---------------------------------------------------------------------
+create table if not exists guarda.segredo (
+    unico boolean primary key default true check (unico),
+    valor text    not null
+);
+
+comment on table guarda.segredo is
+    'Chave que assina liberação e manutenção. Só o dono do guarda lê.';
+
+insert into guarda.segredo (valor)
+select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')
+on conflict (unico) do nothing;
+
+create or replace function guarda.assinar(p_uso text, p_valor text)
+returns text
+language sql
+stable
+security definer
+set search_path = pg_catalog, guarda
+as $$
+    select encode(sha256(convert_to(
+               s.valor || encode(sha256(convert_to(
+                   concat_ws('|', s.valor, p_uso, pg_backend_pid(),
+                             txid_current_if_assigned(), p_valor),
+                   'UTF8')), 'hex'),
+               'UTF8')), 'hex')
+      from guarda.segredo s;
+$$;
+
+revoke all on function guarda.assinar(text, text) from public;
+
+-- ---------------------------------------------------------------------
 -- Válvula de escape
 --
 -- set_config com is_local = true amarra a liberação à TRANSAÇÃO atual.
@@ -146,8 +187,11 @@ begin
             using hint = 'Exemplo: SELECT guarda.liberar(''expurgo LGPD ticket 4821'');';
     end if;
 
-    perform set_config('guarda.liberado', 'sim', true);
-    perform set_config('guarda.motivo', btrim(p_motivo), true);
+    -- garante que a transação tem identificador antes de assinar
+    perform txid_current();
+    perform set_config('guarda.motivo', coalesce(btrim(p_motivo), ''), true);
+    perform set_config('guarda.liberado',
+                       guarda.assinar('liberacao', coalesce(btrim(p_motivo), '')), true);
 
     return format(
         'Liberado nesta transação por %s. Confira o total de linhas antes do COMMIT.',
@@ -163,8 +207,17 @@ create or replace function guarda.esta_liberado()
 returns boolean
 language sql
 stable
+security definer
+set search_path = pg_catalog, guarda
 as $$
-    select coalesce(current_setting('guarda.liberado', true), 'nao') = 'sim';
+    -- o case evita calcular o resumo quando não há nada para conferir,
+    -- que é a situação de quase todo comando
+    select case
+               when coalesce(current_setting('guarda.liberado', true), '') = '' then false
+               else current_setting('guarda.liberado', true)
+                    = guarda.assinar('liberacao',
+                                     coalesce(current_setting('guarda.motivo', true), ''))
+           end;
 $$;
 
 create or replace function guarda.motivo()
@@ -187,7 +240,8 @@ begin
     if not exists (select 1 from pg_roles where rolname = session_user and rolsuper) then
         raise exception 'GUARDA: modo manutenção é só para superusuário.';
     end if;
-    perform set_config('guarda.manutencao', 'sim', true);
+    perform txid_current();
+    perform set_config('guarda.manutencao', guarda.assinar('manutencao', ''), true);
     return 'Modo manutenção ativo nesta transação.';
 end;
 $$;
@@ -196,8 +250,14 @@ create or replace function guarda.em_manutencao()
 returns boolean
 language sql
 stable
+security definer
+set search_path = pg_catalog, guarda
 as $$
-    select coalesce(current_setting('guarda.manutencao', true), 'nao') = 'sim';
+    select case
+               when coalesce(current_setting('guarda.manutencao', true), '') = '' then false
+               else current_setting('guarda.manutencao', true)
+                    = guarda.assinar('manutencao', '')
+           end;
 $$;
 
 -- ---------------------------------------------------------------------

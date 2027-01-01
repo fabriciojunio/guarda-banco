@@ -95,12 +95,13 @@ set search_path = pg_catalog, guarda
 as $$
 declare
     v_nome      text;
-    v_manut_ant text := coalesce(current_setting('guarda.manutencao', true), 'nao');
+    v_manut_ant text := coalesce(current_setting('guarda.manutencao', true), '');
 begin
     -- o event trigger de DDL bloqueia DROP de trigger do guard, inclusive
     -- este. Liga a manutenção só pelo tempo dos drops e devolve o valor
     -- anterior, para não deixar a transação inteira sem proteção.
-    perform set_config('guarda.manutencao', 'sim', true);
+    perform txid_current();
+    perform set_config('guarda.manutencao', guarda.assinar('manutencao', ''), true);
 
     for v_nome in
         select t.tgname
