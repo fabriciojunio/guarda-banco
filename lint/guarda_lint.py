@@ -57,12 +57,57 @@ class Achado:
 # Limpeza: some com comentários e com o conteúdo de literais, preservando
 # posições e quebras de linha para o número da linha continuar certo.
 # ---------------------------------------------------------------------------
-def limpar(sql: str, apagar_literais: bool = True) -> str:
+DIALETOS = ("auto", "postgresql", "sqlserver", "mysql")
+
+# Crase, ENGINE=, DELIMITER ou linha começando com # só existem no MySQL.
+PISTA_MYSQL = re.compile(r"`|\bengine\s*=|^\s*delimiter\b|^\s*#", re.IGNORECASE | re.MULTILINE)
+MARCA_DOLAR = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
+
+
+def resolver_dialeto(sql: str, dialeto: str) -> str:
+    if dialeto != "auto":
+        return dialeto
+    return "mysql" if PISTA_MYSQL.search(sql) else "postgresql"
+
+
+def _fim_do_comentario(sql: str, i: int, mysql: bool) -> int:
+    """PostgreSQL e SQL Server aceitam comentário dentro de comentário."""
+    fundo = 1
+    i += 2
+    while i < len(sql) and fundo:
+        if sql.startswith("*/", i):
+            fundo -= 1
+            i += 2
+        elif not mysql and sql.startswith("/*", i):
+            fundo += 1
+            i += 2
+        else:
+            i += 1
+    return i
+
+
+def _fim_do_texto(sql: str, i: int, barra_escapa: bool) -> int:
+    """Posição da aspa que fecha, ou o fim do arquivo."""
+    aspa = sql[i]
+    j = i + 1
+    while j < len(sql):
+        if barra_escapa and sql[j] == "\\" or sql.startswith(aspa * 2, j):
+            j += 2
+        elif sql[j] == aspa:
+            return j
+        else:
+            j += 1
+    return len(sql)
+
+
+def limpar(sql: str, apagar_literais: bool = True, dialeto: str = "auto") -> str:
     """Remove comentários. Com apagar_literais, também esvazia strings.
 
     O tamanho e as quebras de linha são preservados, então qualquer
-    posição continua válida no texto original.
+    posição continua válida no texto original. O corpo entre $$ fica: é
+    código, e num bloco DO roda assim que o arquivo é aplicado.
     """
+    mysql = resolver_dialeto(sql, dialeto) == "mysql"
     saida = list(sql)
     i = 0
     n = len(sql)
@@ -74,62 +119,45 @@ def limpar(sql: str, apagar_literais: bool = True) -> str:
 
     while i < n:
         c = sql[i]
-        prox = sql[i + 1] if i + 1 < n else ""
 
-        if c == "-" and prox == "-":
+        if sql.startswith("--", i) or (mysql and c == "#"):
             fim = sql.find("\n", i)
             fim = n if fim == -1 else fim
             apagar(i, fim)
             i = fim
-            continue
 
-        if c == "#":  # comentário de linha do MySQL
-            fim = sql.find("\n", i)
-            fim = n if fim == -1 else fim
+        elif mysql and sql.startswith("/*!", i):
+            # o MySQL executa o conteúdo: some só a marca, com a versão junto
+            m = re.compile(r"/\*!\d*").match(sql, i)
+            assert m is not None
+            fecho = sql.find("*/", m.end())
+            if fecho != -1:
+                apagar(fecho, fecho + 2)
+                # apagado também para a próxima volta não ler o fecho solto
+                sql = sql[:fecho] + "  " + sql[fecho + 2 :]
+            apagar(i, m.end())
+            i = m.end()
+
+        elif sql.startswith("/*", i):
+            fim = _fim_do_comentario(sql, i, mysql)
             apagar(i, fim)
             i = fim
-            continue
 
-        if c == "/" and prox == "*":
-            fim = sql.find("*/", i + 2)
-            fim = n if fim == -1 else fim + 2
-            apagar(i, fim)
-            i = fim
-            continue
-
-        if c in ("'", '"', "`"):
-            j = i + 1
-            while j < n:
-                if sql[j] == "\\":
-                    j += 2
-                    continue
-                if sql[j] == c:
-                    if j + 1 < n and sql[j + 1] == c:  # aspas duplicada
-                        j += 2
-                        continue
-                    break
-                j += 1
+        elif c in ("'", '"', "`"):
+            texto_e = c == "'" and re.search(r"(?<!\w)[eE]$", sql[max(0, i - 2) : i]) is not None
+            fim = _fim_do_texto(sql, i, barra_escapa=mysql or texto_e)
             if apagar_literais:
-                apagar(i + 1, j)
-            i = min(j + 1, n)
-            continue
+                apagar(i + 1, fim)
+            i = fim + 1
 
-        if c == "$":  # dollar quoting do PostgreSQL
-            m = re.match(r"\$[A-Za-z_]*\$", sql[i:])
-            if m:
-                marca = m.group(0)
-                fim = sql.find(marca, i + len(marca))
-                if fim == -1:
-                    if apagar_literais:
-                        apagar(i, n)
-                    i = n
-                else:
-                    if apagar_literais:
-                        apagar(i + len(marca), fim)
-                    i = fim + len(marca)
-                continue
+        elif c == "$" and (marca := MARCA_DOLAR.match(sql, i)):
+            # ponto e vírgula no lugar da marca: o corpo vira comando à parte
+            saida[i] = ";"
+            apagar(i + 1, marca.end())
+            i = marca.end()
 
-        i += 1
+        else:
+            i += 1
 
     return "".join(saida)
 
@@ -146,18 +174,26 @@ def linha_de(offset: int, inicios: list[int]) -> int:
     return bisect.bisect_right(inicios, offset)
 
 
+# Além do ponto e vírgula: a linha GO do SQL Server, e as palavras que abrem
+# bloco antes de um comando destrutivo. "then update set" é MERGE, não comando.
+SEPARADOR = re.compile(
+    r";"
+    r"|^[ \t]*go[ \t]*$"
+    r"|\b(?:begin(?:\s+tran(?:saction)?)?|then|else|loop)\b"
+    r"(?=\s+(?:delete|truncate|drop|update(?!\s+set))\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 def dividir_comandos(limpo: str) -> list[tuple[int, str]]:
-    comandos = []
+    """Pares (posição, comando), sem os vazios."""
     inicio = 0
-    for i, c in enumerate(limpo):
-        if c == ";":
-            trecho = limpo[inicio:i]
-            if trecho.strip():
-                comandos.append((inicio, trecho))
-            inicio = i + 1
-    if limpo[inicio:].strip():
-        comandos.append((inicio, limpo[inicio:]))
-    return comandos
+    partes = []
+    for m in SEPARADOR.finditer(limpo):
+        partes.append((inicio, limpo[inicio : m.start()]))
+        inicio = m.end()
+    partes.append((inicio, limpo[inicio:]))
+    return [(posicao, trecho) for posicao, trecho in partes if trecho.strip()]
 
 
 def normalizar(texto: str) -> str:
@@ -377,7 +413,7 @@ PADRAO_IGNORAR = re.compile(
 def ignorados_por_linha(original: str) -> dict[int, set[str]]:
     """Silenciamentos valem para a própria linha e para a seguinte."""
     mapa: dict[int, set[str]] = {}
-    for numero, texto in enumerate(original.splitlines(), start=1):
+    for numero, texto in enumerate(original.split("\n"), start=1):
         for m in PADRAO_IGNORAR.finditer(texto):
             regra = m.group(1).lower()
             mapa.setdefault(numero, set()).add(regra)
@@ -385,10 +421,11 @@ def ignorados_por_linha(original: str) -> dict[int, set[str]]:
     return mapa
 
 
-def analisar(texto: str, nome_arquivo: str = "<texto>") -> list[Achado]:
-    limpo = limpar(texto)
+def analisar(texto: str, nome_arquivo: str = "<texto>", dialeto: str = "auto") -> list[Achado]:
+    dialeto = resolver_dialeto(texto, dialeto)
+    limpo = limpar(texto, dialeto=dialeto)
     # mesma limpeza, mas com os literais preservados: é a versão "cru"
-    sem_comentarios = limpar(texto, apagar_literais=False)
+    sem_comentarios = limpar(texto, apagar_literais=False, dialeto=dialeto)
     inicios = inicios_de_linha(texto)
     ignorados = ignorados_por_linha(texto)
     achados: list[Achado] = []
@@ -476,6 +513,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="não mostra avisos, só o que reprova",
     )
+    ap.add_argument(
+        "--dialeto",
+        choices=DIALETOS,
+        default="auto",
+        help="como ler barra, # e /*! */. Em auto, reconhece o MySQL pela sintaxe",
+    )
     args = ap.parse_args(argv)
 
     # as mensagens têm acento e o console do Windows costuma abrir em cp1252
@@ -492,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     todos: list[Achado] = []
     for arquivo in arquivos:
         texto = arquivo.read_text(encoding="utf-8", errors="replace")
-        todos.extend(analisar(texto, str(arquivo)))
+        todos.extend(analisar(texto, str(arquivo), args.dialeto))
 
     if args.so_erros:
         todos = [a for a in todos if a.severidade == ERRO]

@@ -36,16 +36,6 @@ class TestLimpeza(unittest.TestCase):
         achado = analisar(sql)[0]
         self.assertEqual(achado.linha, 4)
 
-    def test_corpo_de_funcao_com_dollar_quoting_e_ignorado(self):
-        sql = (
-            "create function f() returns void as $$\n"
-            "begin\n"
-            "  delete from cliente;\n"
-            "end;\n"
-            "$$ language plpgsql;"
-        )
-        self.assertEqual(regras(sql), set())
-
 
 class TestVolume(unittest.TestCase):
     def test_delete_sem_where(self):
