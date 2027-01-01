@@ -339,7 +339,7 @@ class TestWatchdog(unittest.TestCase):
         try:
             achados = vigia.conferir()
             self.assertEqual(len(achados), 1)
-            self.assertEqual(achados[0].tipo, "tabela sem trigger")
+            self.assertEqual(achados[0].tipo, "proteção incompleta")
             vigia.corrigir(achados)
             self.assertTrue(achados[0].corrigido)
         finally:

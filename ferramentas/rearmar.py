@@ -40,9 +40,16 @@ SISTEMAS = ("mysql", "information_schema", "performance_schema", "sys", "guarda"
 
 
 class Achado:
-    def __init__(self, tipo: str, alvo: str, detalhe: str) -> None:
+    """`partes` é (esquema, tabela) ou (tabela,), sem juntar com ponto.
+
+    Nome de tabela pode ter ponto, aspas e até um comando inteiro. Quem
+    corrige usa `partes`; `alvo` é só para gente ler.
+    """
+
+    def __init__(self, tipo: str, partes: str | tuple[str, ...], detalhe: str) -> None:
         self.tipo = tipo
-        self.alvo = alvo
+        self.partes = (partes,) if isinstance(partes, str) else partes
+        self.alvo = ".".join(self.partes)
         self.detalhe = detalhe
         self.corrigido = False
 
@@ -63,12 +70,29 @@ class VigiaPostgres:
     def conferir(self) -> list[Achado]:
         achados: list[Achado] = []
         with self.conexao.cursor() as cur:
-            cur.execute("select esquema, tabela from guarda.sem_protecao")
-            for esquema, tabela in cur.fetchall():
-                achados.append(Achado(
-                    "tabela sem trigger", f"{esquema}.{tabela}",
-                    "criada fora do alcance do event trigger, ou trigger removida",
-                ))
+            cur.execute("""
+                select s.esquema, s.tabela,
+                       exists (select 1
+                                 from pg_trigger t
+                                 join pg_class c     on c.oid = t.tgrelid
+                                 join pg_namespace n on n.oid = c.relnamespace
+                                 join pg_proc p      on p.oid = t.tgfoid
+                                where n.nspname = s.esquema
+                                  and c.relname = s.tabela
+                                  and p.pronamespace = 'guarda'::regnamespace)
+                  from guarda.sem_protecao s
+            """)
+            for esquema, tabela, tem_alguma in cur.fetchall():
+                if tem_alguma:
+                    achados.append(Achado(
+                        "proteção incompleta", (esquema, tabela),
+                        "alguma trigger do guard foi desligada ou removida",
+                    ))
+                else:
+                    achados.append(Achado(
+                        "tabela sem trigger", (esquema, tabela),
+                        "criada fora do alcance do event trigger, ou trigger removida",
+                    ))
 
             cur.execute("""
                 select evtname, evtenabled
@@ -87,36 +111,16 @@ class VigiaPostgres:
                         "event trigger desativado", esperado,
                         "está instalado mas desabilitado",
                     ))
-
-            cur.execute("""
-                select c.relname
-                  from pg_class c
-                  join pg_namespace n on n.oid = c.relnamespace
-                  join pg_trigger t on t.tgrelid = c.oid
-                 where t.tgname like 'guarda\\_%'
-                   and t.tgenabled = 'D'
-                   and not t.tgisinternal
-                 group by c.relname
-            """)
-            for (tabela,) in cur.fetchall():
-                achados.append(Achado(
-                    "trigger desativada", tabela,
-                    "ALTER TABLE ... DISABLE TRIGGER foi aplicado",
-                ))
         return achados
 
     def corrigir(self, achados: list[Achado]) -> None:
         with self.conexao.cursor() as cur:
             cur.execute("select guarda.manutencao()")
             for achado in achados:
-                if achado.tipo == "tabela sem trigger":
-                    esquema, tabela = achado.alvo.split(".", 1)
-                    cur.execute("select guarda.instalar(%s, %s)", (esquema, tabela))
-                    achado.corrigido = True
-                elif achado.tipo == "trigger desativada":
-                    cur.execute(
-                        f'alter table "{achado.alvo}" enable trigger user'
-                    )
+                # Reinstala em vez de ENABLE TRIGGER USER, que religaria também
+                # trigger da aplicação que alguém desligou de propósito.
+                if achado.tipo in ("tabela sem trigger", "proteção incompleta"):
+                    cur.execute("select guarda.instalar(%s, %s)", achado.partes)
                     achado.corrigido = True
         self.conexao.commit()
 

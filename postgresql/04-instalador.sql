@@ -110,7 +110,11 @@ begin
           join pg_namespace n on n.oid = c.relnamespace
          where n.nspname = p_esquema
            and c.relname = p_tabela
-           and t.tgname like 'guarda\_%'
+           and not t.tgisinternal
+           -- pela função e não pelo nome: trigger renomeada que sobrasse
+           -- aqui faria cada linha contar em dobro depois de reinstalar
+           and t.tgfoid in (select p.oid from pg_proc p
+                             where p.pronamespace = 'guarda'::regnamespace)
     loop
         execute format('drop trigger %I on %I.%I', v_nome, p_esquema, p_tabela);
     end loop;
@@ -192,6 +196,27 @@ $$;
 -- ---------------------------------------------------------------------
 -- Verificação: o que ficou de fora
 -- ---------------------------------------------------------------------
+-- Estar no catálogo não basta: trigger com DISABLE, ou com ENABLE REPLICA,
+-- continua lá e não dispara. Conta só as que disparam em sessão comum.
+create or replace function guarda.esta_protegida(p_tabela oid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, guarda
+as $$
+    select count(distinct (p.proname, t.tgtype))
+           filter (where p.proname <> 'checar_truncate')
+           = case c.relkind when 'r' then 6 else 4 end
+      from pg_class c
+      left join pg_trigger t
+             on t.tgrelid = c.oid and not t.tgisinternal and t.tgenabled in ('O', 'A')
+      left join pg_proc p
+             on p.oid = t.tgfoid and p.pronamespace = 'guarda'::regnamespace
+     where c.oid = p_tabela
+     group by c.relkind;
+$$;
+
 create or replace view guarda.sem_protecao as
 select n.nspname  as esquema,
        c.relname  as tabela,
@@ -202,16 +227,10 @@ select n.nspname  as esquema,
  where c.relkind in ('r', 'p')
    and n.nspname not in ('guarda', 'pg_catalog', 'information_schema')
    and n.nspname not like 'pg\_%'
-   and not exists (
-        select 1 from pg_trigger t
-         where t.tgrelid = c.oid
-           and t.tgname = case when c.relkind = 'r'
-                               then 'guarda_conta_delete'
-                               else 'guarda_ini_delete' end
-   );
+   and not guarda.esta_protegida(c.oid);
 
 comment on view guarda.sem_protecao is
-    'Tabelas que não têm o guard instalado. Deve ficar vazia.';
+    'Tabelas sem o guard, ou com ele desativado. Deve ficar vazia.';
 
 -- ---------------------------------------------------------------------
 -- Relatórios operacionais
