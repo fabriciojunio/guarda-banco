@@ -40,6 +40,17 @@ as $$
            end;
 $$;
 
+create or replace function guarda.chave_teto(p_comando text)
+returns text
+language sql
+immutable
+as $$
+    select case upper(p_comando)
+               when 'DELETE' then 'guarda.teto_delete'
+               else               'guarda.teto_update'
+           end;
+$$;
+
 -- Qualquer usuário consegue escrever nestas variáveis, então a leitura
 -- desconfia: texto que não é número, ou número negativo, vale zero.
 create or replace function guarda.ler_contador(p_chave text)
@@ -134,6 +145,7 @@ begin
 
     if v_nivel = 1 then
         perform set_config(guarda.chave_contador(tg_op), '0', true);
+        perform set_config(guarda.chave_teto(tg_op), '', true);
     end if;
 
     return null;
@@ -142,35 +154,77 @@ $$;
 
 -- ---------------------------------------------------------------------
 -- BEFORE ROW: conta e decide
+--
+-- Esta função roda uma vez por linha, então tudo nela foi medido com
+-- ferramentas/medir_custo.py. Três cuidados sustentam o tempo:
+--
+--   1. O limite é lido uma vez por comando e tabela, e fica guardado em
+--      guarda.teto_*. Quem zera essa variável é iniciar_comando().
+--   2. A liberação só é conferida quando o limite estoura, e uma vez por
+--      comando e tabela: dentro do comando ela não muda.
+--   3. Ela não é SECURITY DEFINER nem fixa o search_path, porque trocar
+--      os dois a cada linha custa mais do que o resto somado. Em troca,
+--      todo nome e todo operador aparece qualificado: assim um operador
+--      falso no search_path do usuário não muda a conta.
 -- ---------------------------------------------------------------------
 create or replace function guarda.contar_e_checar()
 returns trigger
 language plpgsql
-security definer
-set search_path = pg_catalog, guarda
 as $$
 declare
-    v_chave   text := guarda.chave_contador(tg_op);
-    v_linhas  bigint;
-    v_limite  integer;
-    v_retorno record;
+    v_apaga  boolean := tg_op operator(pg_catalog.=) 'DELETE';
+    v_texto  pg_catalog.text;
+    v_linhas bigint := 1;
+    v_limite integer;
+    v_barra  boolean := false;
 begin
-    if tg_op = 'DELETE' then
-        v_retorno := old;
+    if v_apaga then
+        v_texto := pg_catalog.current_setting('guarda.linhas_delete', true);
     else
-        v_retorno := new;
+        v_texto := pg_catalog.current_setting('guarda.linhas_update', true);
+    end if;
+    if v_texto operator(pg_catalog.~) '^[0-9]{1,18}$' then
+        v_linhas := v_texto::bigint operator(pg_catalog.+) 1::bigint;
     end if;
 
-    v_linhas := guarda.ler_contador(v_chave) + 1;
-    perform set_config(v_chave, v_linhas::text, true);
-
-    if guarda.esta_liberado() then
-        return v_retorno;
+    if v_apaga then
+        perform pg_catalog.set_config('guarda.linhas_delete', v_linhas::pg_catalog.text, true);
+        v_texto := pg_catalog.current_setting('guarda.teto_delete', true);
+    else
+        perform pg_catalog.set_config('guarda.linhas_update', v_linhas::pg_catalog.text, true);
+        v_texto := pg_catalog.current_setting('guarda.teto_update', true);
     end if;
 
-    v_limite := guarda.limite(tg_table_schema, tg_table_name, tg_op);
-    if v_limite is null or v_linhas <= v_limite then
-        return v_retorno;
+    -- guarda.teto_* tem a forma "oid:limite:liberado", com limite vazio
+    -- para tabela sem limite
+    if pg_catalog.split_part(v_texto, ':', 1)
+       operator(pg_catalog.=) tg_relid::pg_catalog.text then
+        v_limite := nullif(pg_catalog.split_part(v_texto, ':', 2), '')::integer;
+    else
+        v_limite := guarda.limite(tg_table_schema, tg_table_name, tg_op);
+        v_texto  := pg_catalog.concat(tg_relid, ':', v_limite, ':');
+        perform pg_catalog.set_config(
+            case when v_apaga then 'guarda.teto_delete' else 'guarda.teto_update' end,
+            v_texto, true);
+    end if;
+
+    if v_limite is not null
+       and v_linhas operator(pg_catalog.>) v_limite::bigint
+       and pg_catalog.split_part(v_texto, ':', 3) operator(pg_catalog.=) ''
+    then
+        v_barra := not guarda.esta_liberado();
+        if not v_barra then
+            perform pg_catalog.set_config(
+                case when v_apaga then 'guarda.teto_delete' else 'guarda.teto_update' end,
+                pg_catalog.concat(tg_relid, ':', v_limite, ':sim'), true);
+        end if;
+    end if;
+
+    if not v_barra then
+        if v_apaga then
+            return old;
+        end if;
+        return new;
     end if;
 
     -- O RAISE EXCEPTION abaixo desfaz a transação inteira, e com ela
