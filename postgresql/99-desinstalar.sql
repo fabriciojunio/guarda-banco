@@ -23,7 +23,8 @@ begin
           from pg_trigger t
           join pg_class c     on c.oid = t.tgrelid
           join pg_namespace n on n.oid = c.relnamespace
-         where t.tgname like 'guarda\_%'
+          join pg_proc p      on p.oid = t.tgfoid
+         where p.pronamespace = 'guarda'::regnamespace
            and not t.tgisinternal
     loop
         execute format('drop trigger %I on %I.%I', r.tgname, r.esquema, r.tabela);
@@ -36,7 +37,8 @@ select n.nspname, c.relname, t.tgname
   from pg_trigger t
   join pg_class c     on c.oid = t.tgrelid
   join pg_namespace n on n.oid = c.relnamespace
- where t.tgname like 'guarda\_%' and not t.tgisinternal;
+  join pg_proc p      on p.oid = t.tgfoid
+ where p.pronamespace = 'guarda'::regnamespace and not t.tgisinternal;
 
 commit;
 

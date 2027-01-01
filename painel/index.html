@@ -5,196 +5,186 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Painel do guarda-banco</title>
-<style>
+<style nonce="{{NONCE}}">
+  /* Os nomes e a origem de cada cor estão em docs/DESIGN.md */
   :root {
-    --fundo: #0f1216;
-    --fundo-2: #161b22;
-    --fundo-3: #1c232c;
-    --borda: #2a323d;
-    --texto: #dfe5ec;
-    --texto-fraco: #8b97a6;
-    --ok: #3fb950;
-    --alerta: #d29922;
-    --perigo: #f2545b;
-    --acento: #58a6ff;
-    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  }
-
-  @media (prefers-color-scheme: light) {
-    :root {
-      --fundo: #f4f6f8;
-      --fundo-2: #ffffff;
-      --fundo-3: #eceff3;
-      --borda: #d3dae2;
-      --texto: #1b2027;
-      --texto-fraco: #5c6874;
-      --ok: #1a7f37;
-      --alerta: #9a6700;
-      --perigo: #cf222e;
-      --acento: #0969da;
-    }
+    color-scheme: light dark;
+    --chapa: light-dark(#dcdad3, #181a18);
+    --porta: light-dark(#f6f4ee, #242724);
+    --trilho: light-dark(#e6e3da, #2f332f);
+    --sulco: light-dark(#8d897c, #6d7269);
+    --tinta: light-dark(#1d1f1c, #efece2);
+    --tinta-fraca: light-dark(#55564f, #b6b3a6);
+    --ligado: light-dark(#1b6436, #76d396);
+    --atencao: light-dark(#754700, #ffd23f);
+    --desarmado: light-dark(#a11c16, #ff958b);
+    --placa: #ffd23f;
+    --placa-tinta: #1d1f1c;
+    --letreiro: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif;
+    --texto: system-ui, -apple-system, "Segoe UI", sans-serif;
   }
 
   * { box-sizing: border-box; }
-
-  body {
-    margin: 0;
-    background: var(--fundo);
-    color: var(--texto);
-    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-  }
+  body { margin: 0; background: var(--chapa); color: var(--tinta); font: 15px/1.5 var(--texto); }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; }
 
   header {
-    display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: baseline;
-    padding: 14px 20px;
-    border-bottom: 1px solid var(--borda);
-    background: var(--fundo-2);
+    display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+    max-width: 1180px; margin: 0 auto; padding: 18px 20px 14px;
   }
-  header h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
-  header h1 span { color: var(--texto-fraco); font-weight: 400; }
-  .selo {
-    font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .08em;
-    padding: 5px 8px; border-radius: 4px; border: 1px solid var(--borda);
-    color: var(--texto-fraco);
-  }
-  .selo.producao { color: var(--perigo); border-color: var(--perigo); }
-  .espaco { margin-left: auto; }
+  h1 { font: 700 24px/1 var(--letreiro); margin: 0 auto 0 0; }
+  .ficha { color: var(--tinta-fraca); font-size: 14px; }
+  .ficha b { color: var(--tinta); font-weight: 600; }
+  .ficha.producao b { background: var(--placa); color: var(--placa-tinta); padding: 2px 7px; }
 
-  main { padding: 20px; max-width: 1180px; margin: 0 auto; }
-  section { margin-bottom: 28px; }
-  h2 {
-    font: 600 12px/1 var(--mono); text-transform: uppercase; letter-spacing: .1em;
-    color: var(--texto-fraco); margin: 0 0 12px;
-  }
+  main { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+  section { margin-bottom: 32px; }
+  h2 { font: 700 19px/1.2 var(--letreiro); margin: 0 0 10px; }
 
-  /* faixa de situação */
-  .faixa {
-    display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
-    padding: 18px 20px; border-radius: 8px; margin-bottom: 24px;
-    border: 1px solid var(--borda); background: var(--fundo-2);
-    border-left: 5px solid var(--texto-fraco);
+  /* A porta do quadro. A faixa de perigo só aparece quando falta proteção. */
+  .geral {
+    display: flex; flex-wrap: wrap; gap: 18px 36px; align-items: center;
+    padding: 22px 24px; margin-bottom: 32px;
+    background: var(--porta); border: 1px solid var(--sulco); border-radius: 3px;
   }
-  .faixa.protegido { border-left-color: var(--ok); }
-  .faixa.parcial { border-left-color: var(--alerta); }
-  .faixa.desprotegido { border-left-color: var(--perigo); }
-  .faixa-titulo { font: 600 19px/1.2 system-ui, sans-serif; }
-  .faixa.protegido .faixa-titulo { color: var(--ok); }
-  .faixa.parcial .faixa-titulo { color: var(--alerta); }
-  .faixa.desprotegido .faixa-titulo { color: var(--perigo); }
-  .faixa-detalhe { color: var(--texto-fraco); font-size: 14px; }
-
-  .numeros { display: flex; gap: 24px; margin-left: auto; text-align: right; }
-  .numeros div { min-width: 60px; }
-  .numeros b { display: block; font: 600 22px/1.1 var(--mono); }
-  .numeros small { color: var(--texto-fraco); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
-
-  /* cartões de configuração */
-  .cartoes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
-  .cartao {
-    border: 1px solid var(--borda); border-radius: 6px; padding: 12px 14px;
-    background: var(--fundo-2);
+  .geral.parcial, .geral.desprotegido {
+    padding-top: 34px;
+    background: repeating-linear-gradient(135deg, var(--placa) 0 14px, var(--placa-tinta) 14px 28px)
+      top / 100% 12px no-repeat var(--porta);
   }
-  .cartao .chave { font: 11px/1.3 var(--mono); color: var(--texto-fraco); text-transform: uppercase; letter-spacing: .05em; }
-  .cartao .valor { font: 600 19px/1.3 var(--mono); margin: 4px 0 8px; }
+  .geral strong { display: block; font: 700 27px/1.15 var(--letreiro); }
+  .geral.protegido strong { color: var(--ligado); }
+  .geral.desprotegido strong { color: var(--desarmado); }
+  .geral .detalhe { color: var(--tinta-fraca); }
+  .contagem { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 0 0 0 auto; }
+  .contagem div { display: flex; flex-direction: column-reverse; }
+  .contagem dd { margin: 0; font: 700 27px/1.1 var(--letreiro); font-variant-numeric: tabular-nums; }
+  .contagem dt { color: var(--tinta-fraca); font-size: 13px; }
 
-  /* tabelas */
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  .rolagem { overflow-x: auto; border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo-2); }
-  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--borda); white-space: nowrap; }
-  th {
-    font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .07em;
-    color: var(--texto-fraco); background: var(--fundo-3); position: sticky; top: 0;
+  .ajustes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1px;
+             background: var(--sulco); border: 1px solid var(--sulco); border-radius: 3px; }
+  .ajuste { background: var(--porta); padding: 12px 14px; }
+  .ajuste span { display: block; color: var(--tinta-fraca); font-size: 13px; }
+  .ajuste b { display: block; font: 700 22px/1.3 var(--letreiro); margin-bottom: 6px; }
+
+  .sugestao {
+    display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center;
+    padding: 12px 14px; background: var(--porta); border: 1px solid var(--sulco);
+    border-radius: 3px; margin-bottom: 8px;
   }
+  .sugestao b { font: 700 17px/1.3 var(--letreiro); }
+  .sugestao span { color: var(--tinta-fraca); margin-right: auto; }
+
+  .rolagem { overflow-x: auto; background: var(--porta); border: 1px solid var(--sulco); border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 9px 14px; text-align: left; border-bottom: 1px solid var(--trilho); }
+  th { font-size: 13px; font-weight: 600; color: var(--tinta-fraca); background: var(--trilho); white-space: nowrap; }
   tbody tr:last-child td { border-bottom: 0; }
-  tbody tr:hover { background: var(--fundo-3); }
-  td.numero { font-family: var(--mono); text-align: right; }
-  td.motivo { white-space: normal; color: var(--texto-fraco); font-size: 13px; max-width: 320px; }
+  .numero { text-align: right; font-variant-numeric: tabular-nums; }
+  .nome { font-weight: 600; overflow-wrap: break-word; }
+  .apagado { color: var(--tinta-fraca); font-size: 14px; }
+  .vazio { padding: 24px; text-align: center; color: var(--tinta-fraca); }
 
-  .pilula {
-    display: inline-block; font: 600 11px/1 var(--mono); padding: 5px 8px;
-    border-radius: 999px; text-transform: uppercase; letter-spacing: .05em;
+  /* O disjuntor: alavanca para cima ligado, para baixo desligado, no meio
+     desarmado. A palavra ao lado diz o mesmo para quem não vê a figura. */
+  .disjuntor { display: inline-flex; gap: 10px; align-items: center; white-space: nowrap; font-weight: 600; }
+  .disjuntor i {
+    position: relative; width: 20px; height: 32px; border-radius: 2px;
+    background: var(--trilho); border: 1px solid var(--sulco);
   }
-  .pilula.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
-  .pilula.alerta { color: var(--alerta); background: color-mix(in srgb, var(--alerta) 18%, transparent); }
-  .pilula.perigo { color: var(--perigo); background: color-mix(in srgb, var(--perigo) 15%, transparent); }
+  .disjuntor i::after {
+    content: ""; position: absolute; left: 3px; right: 3px; top: 10px; height: 10px;
+    border-radius: 1px; background: currentColor;
+  }
+  .disjuntor.ligado { color: var(--ligado); }
+  .disjuntor.ligado i::after { top: 3px; }
+  .disjuntor.desligado { color: var(--atencao); }
+  .disjuntor.desligado i::after { top: 17px; }
+  .disjuntor.desarmado { color: var(--desarmado); }
 
+  .acoes { white-space: nowrap; text-align: right; }
   button {
-    font: 600 13px/1 system-ui, sans-serif; padding: 7px 11px; border-radius: 5px;
-    border: 1px solid var(--borda); background: var(--fundo-3); color: var(--texto);
-    cursor: pointer;
+    min-height: 36px; padding: 6px 13px; border-radius: 3px; cursor: pointer;
+    font: 600 14px/1.2 var(--texto); color: var(--tinta);
+    background: var(--porta); border: 1px solid var(--sulco);
   }
-  button:hover:not(:disabled) { border-color: var(--acento); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button.perigo { color: var(--perigo); border-color: color-mix(in srgb, var(--perigo) 45%, var(--borda)); }
-  button.perigo:hover:not(:disabled) { background: color-mix(in srgb, var(--perigo) 15%, transparent); border-color: var(--perigo); }
-  button.principal { background: var(--acento); border-color: var(--acento); color: #fff; }
-  button.principal:hover:not(:disabled) { filter: brightness(1.1); }
+  button:hover:not(:disabled) { background: var(--trilho); border-color: var(--tinta); }
+  button:disabled { color: var(--tinta-fraca); border-style: dashed; cursor: not-allowed; }
+  button.principal { background: var(--tinta); color: var(--porta); border-color: var(--tinta); }
+  button.principal:hover:not(:disabled) { background: var(--tinta-fraca); }
+  button.principal:disabled { background: var(--trilho); color: var(--tinta-fraca); }
 
-  /* caixa de dialogo */
   dialog {
-    border: 1px solid var(--borda); border-radius: 8px; background: var(--fundo-2);
-    color: var(--texto); padding: 0; max-width: 520px; width: calc(100% - 32px);
+    width: min(520px, calc(100% - 32px)); padding: 22px; border-radius: 3px;
+    background: var(--porta); color: var(--tinta); border: 1px solid var(--tinta);
   }
-  dialog::backdrop { background: rgba(0,0,0,.6); }
-  .dialogo-corpo { padding: 20px; }
-  .dialogo-corpo h3 { margin: 0 0 6px; font-size: 17px; }
-  .dialogo-corpo p { margin: 0 0 16px; color: var(--texto-fraco); font-size: 14px; }
-  .aviso {
-    border-left: 3px solid var(--perigo); padding: 10px 12px; margin-bottom: 16px;
-    background: color-mix(in srgb, var(--perigo) 10%, transparent); font-size: 14px;
-  }
-  label { display: block; font: 600 12px/1 var(--mono); text-transform: uppercase;
-          letter-spacing: .06em; color: var(--texto-fraco); margin-bottom: 6px; }
+  dialog::backdrop { background: rgb(0 0 0 / .6); }
+  dialog h3 { font: 700 21px/1.25 var(--letreiro); margin: 0 0 6px; overflow-wrap: anywhere; }
+  dialog p { margin: 0 0 16px; color: var(--tinta-fraca); }
+  .aviso { background: var(--placa); color: var(--placa-tinta); padding: 12px 14px; margin-bottom: 16px; }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
   input, textarea {
-    width: 100%; padding: 9px 10px; border-radius: 5px; font: 14px/1.4 var(--mono);
-    border: 1px solid var(--borda); background: var(--fundo); color: var(--texto);
-    margin-bottom: 14px;
+    width: 100%; padding: 9px 10px; margin-bottom: 14px; border-radius: 3px;
+    font: 15px/1.4 var(--texto); color: var(--tinta); background: var(--chapa); border: 1px solid var(--sulco);
   }
-  input:focus, textarea:focus { outline: 2px solid var(--acento); outline-offset: -1px; }
-  textarea { resize: vertical; min-height: 68px; }
-  .contador { font: 11px/1 var(--mono); color: var(--texto-fraco); margin: -10px 0 14px; }
-  .contador.faltando { color: var(--alerta); }
+  textarea { resize: vertical; min-height: 72px; margin-bottom: 4px; }
+  .contador { font-size: 13px; color: var(--tinta-fraca); margin-bottom: 14px; }
+  .contador.faltando { color: var(--atencao); }
   .dialogo-acoes { display: flex; gap: 10px; justify-content: flex-end; }
   .campos-lado { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
-  .recado { padding: 10px 12px; border-radius: 5px; margin-bottom: 16px; font-size: 14px; display: none; }
-  .recado.erro { display: block; color: var(--perigo); background: color-mix(in srgb, var(--perigo) 12%, transparent); border: 1px solid var(--perigo); }
-  .recado.ok { display: block; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border: 1px solid var(--ok); }
+  .recado { padding: 11px 14px; margin-bottom: 16px; border: 1px solid; border-radius: 3px; background: var(--porta); }
+  .recado.erro { color: var(--desarmado); }
+  .recado.ok { color: var(--ligado); }
+  footer { max-width: 1180px; margin: 0 auto; padding: 0 20px 40px; color: var(--tinta-fraca); font-size: 14px; }
 
-  .vazio { padding: 24px; text-align: center; color: var(--texto-fraco); }
-  footer { padding: 16px 20px 40px; color: var(--texto-fraco); font-size: 13px; max-width: 1180px; margin: 0 auto; }
-  code { font-family: var(--mono); font-size: 13px; background: var(--fundo-3); padding: 1px 5px; border-radius: 3px; }
+  @media (max-width: 760px) {
+    .contagem { margin-left: 0; gap: 8px 16px; }
+    .contagem dt { font-size: 12px; }
+    .campos-lado { grid-template-columns: 1fr; gap: 0; }
+    thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    table, tbody, tr, td { display: block; }
+    tr { padding: 12px 14px; border-bottom: 1px solid var(--sulco); }
+    tbody tr:last-child { border-bottom: 0; }
+    td { display: flex; gap: 16px; justify-content: space-between; padding: 4px 0; border: 0; text-align: right; }
+    td:empty { display: none; }
+    td[data-rotulo]::before { content: attr(data-rotulo); color: var(--tinta-fraca); font-weight: 400; text-align: left; }
+    td.vazio { display: block; text-align: center; }
+    .acoes { justify-content: flex-start; padding-top: 8px; }
+  }
+  @media (forced-colors: active) { .disjuntor i::after { background: CanvasText; } }
 </style>
 </head>
 <body>
 
 <header>
-  <h1>guarda-banco <span>/ painel</span></h1>
-  <span class="selo" id="selo-engine">...</span>
-  <span class="selo" id="selo-ambiente">...</span>
-  <span class="espaco selo" id="selo-modo">...</span>
-  <button id="botao-recarregar" title="Recarregar tudo">Atualizar</button>
+  <h1>guarda-banco</h1>
+  <span class="ficha">banco <b id="selo-engine">...</b></span>
+  <span class="ficha" id="ficha-ambiente">ambiente <b id="selo-ambiente">...</b></span>
+  <span class="ficha">você <b id="selo-modo">...</b></span>
+  <button id="botao-recarregar">Atualizar</button>
 </header>
 
 <main>
-  <div class="recado" id="recado"></div>
+  <div class="recado" id="recado" role="status" hidden></div>
 
-  <div class="faixa" id="faixa">
+  <div class="geral" id="faixa">
     <div>
-      <div class="faixa-titulo" id="faixa-titulo">Carregando</div>
-      <div class="faixa-detalhe" id="faixa-detalhe">Consultando o banco</div>
+      <strong id="faixa-titulo">Consultando o banco</strong>
+      <span class="detalhe" id="faixa-detalhe"></span>
     </div>
-    <div class="numeros">
-      <div><b id="n-protegidas">-</b><small>protegidas</small></div>
-      <div><b id="n-desativadas">-</b><small>desativadas</small></div>
-      <div><b id="n-sem-trigger">-</b><small>sem trigger</small></div>
-      <div><b id="n-total">-</b><small>tabelas</small></div>
-    </div>
+    <dl class="contagem">
+      <div><dt>protegidas</dt><dd id="n-protegidas">-</dd></div>
+      <div><dt>desligadas</dt><dd id="n-desativadas">-</dd></div>
+      <div><dt>sem trigger</dt><dd id="n-sem-trigger">-</dd></div>
+      <div><dt>tabelas</dt><dd id="n-total">-</dd></div>
+    </dl>
   </div>
 
-  <section>
-    <h2>Limites globais</h2>
-    <div class="cartoes" id="cartoes"></div>
+  <section id="secao-sugestoes" hidden>
+    <h2>Limites que o histórico contradiz</h2>
+    <div id="sugestoes"></div>
   </section>
 
   <section>
@@ -204,12 +194,12 @@
         <thead>
           <tr>
             <th>Tabela</th>
-            <th>Situação</th>
-            <th style="text-align:right">Linhas</th>
-            <th style="text-align:right">Limite DELETE</th>
-            <th style="text-align:right">Limite UPDATE</th>
+            <th>Proteção</th>
+            <th class="numero">Linhas</th>
+            <th class="numero">Limite DELETE</th>
+            <th class="numero">Limite UPDATE</th>
             <th>Observação</th>
-            <th></th>
+            <th><span hidden>Ações</span></th>
           </tr>
         </thead>
         <tbody id="corpo-tabelas">
@@ -217,6 +207,11 @@
         </tbody>
       </table>
     </div>
+  </section>
+
+  <section>
+    <h2>Limites globais</h2>
+    <div class="ajustes" id="cartoes"></div>
   </section>
 
   <section>
@@ -229,7 +224,7 @@
             <th>Resultado</th>
             <th>Comando</th>
             <th>Tabela</th>
-            <th style="text-align:right">Linhas</th>
+            <th class="numero">Linhas</th>
             <th>Quem</th>
             <th>Justificativa</th>
           </tr>
@@ -243,14 +238,12 @@
 </main>
 
 <footer>
-  O painel altera <code>guarda.politica</code> e <code>guarda.config</code>. Toda mudança
-  fica registrada em <code>guarda.evento</code> com quem fez e o motivo informado.
-  Desativar a proteção de uma tabela não remove a trigger: o banco continua contando,
-  só para de bloquear. Para remover de verdade existe o <code>99-desinstalar.sql</code>.
+  Toda mudança feita aqui vai para <code>guarda.evento</code> com quem fez e o motivo.
+  Desligar uma tabela não remove a trigger: o banco continua contando, só para de bloquear.
 </footer>
 
 <dialog id="dialogo">
-  <form class="dialogo-corpo" id="formulario" method="dialog">
+  <form id="formulario" method="dialog">
     <h3 id="dialogo-titulo">Ajustar</h3>
     <p id="dialogo-texto"></p>
     <div class="aviso" id="dialogo-aviso" hidden></div>
@@ -285,7 +278,7 @@
   </form>
 </dialog>
 
-<script>
+<script nonce="{{NONCE}}">
 "use strict";
 
 const TOKEN = "{{TOKEN}}";
@@ -301,8 +294,9 @@ const numero = (n) => Number(n || 0).toLocaleString("pt-BR");
 function recado(texto, tipo) {
   const caixa = el("recado");
   caixa.textContent = texto;
-  caixa.className = "recado " + (tipo || "");
-  if (tipo === "ok") setTimeout(() => { caixa.className = "recado"; }, 4000);
+  caixa.className = "recado " + tipo;
+  caixa.hidden = false;
+  if (tipo === "ok") setTimeout(() => { caixa.hidden = true; }, 6000);
 }
 
 async function pedir(caminho, opcoes) {
@@ -324,18 +318,19 @@ async function enviar(caminho, corpo) {
 function desenharFaixa() {
   const r = estado.resumo;
   const faixa = el("faixa");
+  const fora = r.total - r.protegidas;
   const titulos = {
-    protegido: ["protegido", "Proteção ativa em todas as tabelas",
-                "Nenhuma tabela está fora do alcance do guard."],
-    parcial: ["parcial", "Proteção parcial",
-              "Parte das tabelas está fora. Veja a coluna Situação abaixo."],
-    desprotegido: ["desprotegido", "Proteção desligada",
-                   "Nenhuma tabela está protegida neste momento."],
+    protegido: ["protegido", "Tudo ligado",
+                "DELETE, UPDATE e TRUNCATE acima do limite são barrados em todas as tabelas."],
+    parcial: ["parcial", fora === 1 ? "1 tabela sem proteção" : numero(fora) + " tabelas sem proteção",
+              "Nelas, um comando sem WHERE apaga tudo. Estão no começo da lista."],
+    desprotegido: ["desprotegido", "Nenhuma tabela protegida",
+                   "Um comando sem WHERE apaga a tabela inteira, em qualquer uma delas."],
     vazio: ["", "Nenhuma tabela encontrada",
             "O banco não tem tabela de usuário, ou o painel não tem permissão de leitura no catálogo."],
   };
   const [classe, titulo, detalhe] = titulos[r.situacao] || titulos.vazio;
-  faixa.className = "faixa " + classe;
+  faixa.className = "geral " + classe;
   el("faixa-titulo").textContent = titulo;
   el("faixa-detalhe").textContent = detalhe;
   el("n-protegidas").textContent = numero(r.protegidas);
@@ -345,9 +340,8 @@ function desenharFaixa() {
 
   el("selo-engine").textContent = estado.engine;
   const ambiente = estado.config.ambiente || "?";
-  const selo = el("selo-ambiente");
-  selo.textContent = ambiente;
-  selo.className = "selo" + (ambiente === "producao" ? " producao" : "");
+  el("selo-ambiente").textContent = { homologacao: "homologação", producao: "produção" }[ambiente] || ambiente;
+  el("ficha-ambiente").className = "ficha" + (ambiente === "producao" ? " producao" : "");
   el("selo-modo").textContent = estado.somente_leitura
     ? "somente leitura" : estado.quem;
 }
@@ -355,6 +349,7 @@ function desenharFaixa() {
 const CARTOES = [
   ["limite_delete_padrao", "Limite DELETE padrão"],
   ["limite_update_padrao", "Limite UPDATE padrão"],
+  ["limite_transacao_padrao", "Limite por transação"],
   ["registrar_acima_de", "Audita acima de"],
   ["exigir_justificativa", "Exige justificativa"],
   ["proteger_ddl", "Protege DDL"],
@@ -366,18 +361,18 @@ function desenharCartoes() {
   for (const [chave, rotulo] of CARTOES) {
     if (!(chave in estado.config)) continue;
     const cartao = document.createElement("div");
-    cartao.className = "cartao";
+    cartao.className = "ajuste";
 
-    const nome = document.createElement("div");
-    nome.className = "chave";
+    const nome = document.createElement("span");
     nome.textContent = rotulo;
 
-    const valor = document.createElement("div");
-    valor.className = "valor";
-    valor.textContent = estado.config[chave];
+    const valor = document.createElement("b");
+    const atual = estado.config[chave];
+    valor.textContent = /^\d+$/.test(atual) ? numero(Number(atual)) : atual.replace(/^nao$/, "não");
 
     const botao = document.createElement("button");
     botao.textContent = "Alterar";
+    botao.setAttribute("aria-label", "Alterar " + rotulo);
     botao.disabled = estado.somente_leitura;
     botao.onclick = () => abrirDialogoConfig(chave, rotulo, estado.config[chave]);
 
@@ -387,9 +382,9 @@ function desenharCartoes() {
 }
 
 function situacaoDaTabela(t) {
-  if (!t.instalada) return ["perigo", "sem trigger"];
-  if (!t.ativo) return ["alerta", "desativada"];
-  return ["ok", "protegida"];
+  if (!t.instalada) return ["desarmado", "sem trigger"];
+  if (!t.ativo) return ["desligado", "desligada"];
+  return ["ligado", "ligada"];
 }
 
 function desenharTabelas() {
@@ -407,44 +402,49 @@ function desenharTabelas() {
     return;
   }
 
-  for (const t of tabelas) {
+  // primeiro o que precisa de alguém; o resto fica na ordem do banco
+  for (const t of [...tabelas].sort((a, b) => a.protegida - b.protegida)) {
     const tr = document.createElement("tr");
     const [classe, rotulo] = situacaoDaTabela(t);
 
     const nome = document.createElement("td");
+    nome.className = "nome";
     nome.textContent = t.esquema + "." + t.tabela;
 
     const situacao = document.createElement("td");
-    const pilula = document.createElement("span");
-    pilula.className = "pilula " + classe;
-    pilula.textContent = rotulo;
-    situacao.append(pilula);
+    const disjuntor = document.createElement("span");
+    disjuntor.className = "disjuntor " + classe;
+    disjuntor.append(document.createElement("i"), rotulo);
+    situacao.append(disjuntor);
 
     const linhas = document.createElement("td");
     linhas.className = "numero";
+    linhas.dataset.rotulo = "Linhas";
     linhas.textContent = numero(t.linhas_estimadas);
 
     const ld = document.createElement("td");
     ld.className = "numero";
+    ld.dataset.rotulo = "Limite DELETE";
     ld.textContent = t.limite_delete === null ? "padrão" : numero(t.limite_delete);
 
     const lu = document.createElement("td");
     lu.className = "numero";
+    lu.dataset.rotulo = "Limite UPDATE";
     lu.textContent = t.limite_update === null ? "padrão" : numero(t.limite_update);
 
     const obs = document.createElement("td");
-    obs.className = "motivo";
+    obs.className = "apagado";
     obs.textContent = t.observacao || "";
 
     const acoes = document.createElement("td");
+    acoes.className = "acoes";
     const ajustar = document.createElement("button");
     ajustar.textContent = "Limites";
     ajustar.disabled = estado.somente_leitura;
     ajustar.onclick = () => abrirDialogoLimites(t);
 
     const alternar = document.createElement("button");
-    alternar.textContent = t.ativo ? "Desativar" : "Ativar";
-    alternar.className = t.ativo ? "perigo" : "";
+    alternar.textContent = t.ativo ? "Desligar" : "Ligar";
     alternar.disabled = estado.somente_leitura || !t.instalada;
     if (!t.instalada) {
       alternar.title = "A trigger não está instalada nesta tabela. "
@@ -455,6 +455,36 @@ function desenharTabelas() {
     acoes.append(ajustar, document.createTextNode(" "), alternar);
     tr.append(nome, situacao, linhas, ld, lu, obs, acoes);
     corpo.append(tr);
+  }
+}
+
+function desenharSugestoes(sugestoes) {
+  el("secao-sugestoes").hidden = sugestoes.length === 0;
+  const destino = el("sugestoes");
+  destino.textContent = "";
+  for (const s of sugestoes) {
+    const linha = document.createElement("div");
+    linha.className = "sugestao";
+
+    const proposta = document.createElement("b");
+    proposta.textContent = s.comando + " em " + s.esquema + "." + s.tabela + ": de "
+      + numero(s.limite_atual) + " para " + numero(s.limite_sugerido);
+
+    const motivo = document.createElement("span");
+    motivo.textContent = s.motivo;
+
+    const usar = document.createElement("button");
+    usar.textContent = "Usar este limite";
+    usar.disabled = estado.somente_leitura;
+    usar.onclick = () => {
+      const t = tabelas.find((t) => t.esquema === s.esquema && t.tabela === s.tabela);
+      if (!t) return;
+      const campo = s.comando === "DELETE" ? "limite_delete" : "limite_update";
+      abrirDialogoLimites({ ...t, [campo]: s.limite_sugerido });
+    };
+
+    linha.append(proposta, motivo, usar);
+    destino.append(linha);
   }
 }
 
@@ -473,31 +503,24 @@ function desenharEventos(eventos) {
     return;
   }
 
-  const cores = { bloqueado: "perigo", liberado: "alerta", configuracao: "alerta", permitido: "ok" };
-
   for (const e of eventos) {
     const tr = document.createElement("tr");
-    const cel = (texto, classe) => {
+    const cel = (texto, rotulo, classe) => {
       const td = document.createElement("td");
+      td.dataset.rotulo = rotulo;
       if (classe) td.className = classe;
       td.textContent = texto;
       return td;
     };
 
-    const resultado = document.createElement("td");
-    const pilula = document.createElement("span");
-    pilula.className = "pilula " + (cores[e.resultado] || "");
-    pilula.textContent = e.resultado;
-    resultado.append(pilula);
-
     tr.append(
-      cel(e.ocorrido_em),
-      resultado,
-      cel(e.comando),
-      cel(e.tabela ? (e.esquema || "") + "." + e.tabela : ""),
-      cel(e.linhas === null ? "" : numero(e.linhas), "numero"),
-      cel(e.usuario || ""),
-      cel(e.justificativa || "", "motivo"),
+      cel(e.ocorrido_em, "Quando"),
+      cel(e.resultado, "Resultado", "nome"),
+      cel(e.comando, "Comando"),
+      cel(e.tabela ? (e.esquema || "") + "." + e.tabela : "", "Tabela"),
+      cel(e.linhas === null ? "" : numero(e.linhas), "Linhas", "numero"),
+      cel(e.usuario || "", "Quem"),
+      cel(e.justificativa || "", "Justificativa", "apagado"),
     );
     corpo.append(tr);
   }
@@ -562,15 +585,15 @@ function abrirDialogoLimites(t) {
 function abrirDialogoAlternar(t) {
   const desativando = t.ativo;
   abrirDialogo({
-    titulo: (desativando ? "Desativar" : "Ativar") + " proteção de "
+    titulo: (desativando ? "Desligar" : "Ligar") + " proteção de "
           + t.esquema + "." + t.tabela,
     texto: desativando
       ? "A trigger continua instalada e continua contando, mas para de bloquear."
       : "A tabela volta a bloquear DELETE e UPDATE acima do limite.",
     aviso: desativando
-      ? "Com a proteção desativada, um DELETE sem WHERE apaga as "
+      ? "Com a proteção desligada, um DELETE sem WHERE apaga as "
         + numero(t.linhas_estimadas) + " linhas estimadas desta tabela sem aviso. "
-        + "Reative assim que a carga terminar."
+        + "Religue assim que a carga terminar."
       : null,
     mostrarLimites: false,
     valores: t,
@@ -592,7 +615,9 @@ function abrirDialogoConfig(chave, rotulo, valorAtual) {
     titulo: rotulo,
     texto: booleana
       ? "Aceita os valores sim e nao, escritos assim mesmo, sem acento. Vale para o banco inteiro."
-      : "Vale para toda tabela que não tenha limite próprio.",
+      : chave === "limite_transacao_padrao"
+        ? "Soma os comandos da mesma transação em cada tabela. 0 desliga."
+        : "Vale para toda tabela que não tenha limite próprio.",
     aviso: chave === "proteger_ddl" && valorAtual === "sim"
       ? "Colocar 'nao' aqui faz o guard parar de bloquear DROP TABLE e DROP COLUMN "
         + "no banco inteiro. Ele continua registrando."
@@ -611,15 +636,17 @@ function abrirDialogoConfig(chave, rotulo, valorAtual) {
 // ------------------------------------------------------------- carregar
 async function carregar() {
   try {
-    const [novoEstado, novasTabelas, eventos] = await Promise.all([
+    const [novoEstado, novasTabelas, eventos, sugestoes] = await Promise.all([
       pedir("/api/estado"),
       pedir("/api/tabelas"),
       pedir("/api/eventos?limite=60"),
+      pedir("/api/sugestoes"),
     ]);
     estado = novoEstado;
     tabelas = novasTabelas;
     desenharFaixa();
     desenharCartoes();
+    desenharSugestoes(sugestoes);
     desenharTabelas();
     desenharEventos(eventos);
   } catch (e) {

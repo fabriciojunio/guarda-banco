@@ -27,19 +27,33 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import contextlib
+
 import repositorio as repo  # noqa: E402
 
 PASTA = Path(__file__).resolve().parent
 TAMANHO_MAXIMO_CORPO = 64 * 1024
+NOMES_LOCAIS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class Recusado(Exception):
+    """Pedido que não chega ao repositório. Vira o status indicado."""
+
+    def __init__(self, status: int, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.status = status
 
 
 class Estado:
     """Tudo que o handler precisa, montado uma vez no start."""
 
-    def __init__(self, repositorio, somente_leitura: bool, quem: str) -> None:
+    def __init__(
+        self, repositorio, somente_leitura: bool, quem: str, nomes: frozenset[str] = NOMES_LOCAIS
+    ) -> None:
         self.repositorio = repositorio
         self.somente_leitura = somente_leitura
         self.quem = quem
+        self.nomes = nomes
         self.token = secrets.token_urlsafe(24)
 
 
@@ -47,18 +61,22 @@ class Handler(BaseHTTPRequestHandler):
     estado: Estado = None  # type: ignore[assignment]
     server_version = "guarda-painel"
     sys_version = ""
+    timeout = 15  # conexão aberta e calada não prende uma linha para sempre
 
     # -- utilidades -------------------------------------------------------
-    def _responder(self, status: int, corpo: bytes, tipo: str) -> None:
+    def _responder(self, status: int, corpo: bytes, tipo: str, politica: str = "") -> None:
         self.send_response(status)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(corpo)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-            "connect-src 'self'; form-action 'none'; base-uri 'none'",
+            "default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+            + politica,
         )
         self.end_headers()
         if self.command != "HEAD":
@@ -72,20 +90,45 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"erro": mensagem}, status)
 
     def _corpo(self) -> dict:
-        tamanho = int(self.headers.get("Content-Length") or 0)
-        if tamanho <= 0:
-            return {}
+        if self.headers.get_content_type() != "application/json":
+            raise Recusado(415, "O painel só aceita application/json.")
+        declarado = self.headers.get("Content-Length", "")
+        if not (declarado.isascii() and declarado.isdigit()):
+            raise repo.ErroDeUso("Content-Length ausente ou inválido.")
+        tamanho = int(declarado)
         if tamanho > TAMANHO_MAXIMO_CORPO:
-            raise repo.ErroDeUso("Corpo da requisição grande demais.")
+            raise Recusado(413, "Corpo da requisição grande demais.")
         try:
-            return json.loads(self.rfile.read(tamanho).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            corpo = json.loads(self.rfile.read(tamanho).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             raise repo.ErroDeUso("Corpo da requisição não é JSON válido.") from None
+        if not isinstance(corpo, dict):
+            raise repo.ErroDeUso("Corpo da requisição precisa ser um objeto JSON.")
+        return corpo
+
+    def _conferir_host(self) -> None:
+        """Só atende por nome conhecido, senão DNS rebinding lê o painel.
+
+        O site do atacante passa a resolver para 127.0.0.1 depois de aberto
+        e vira "mesma origem" para o navegador. O Host denuncia.
+        """
+        try:
+            nome = urlparse(f"//{self.headers.get('Host', '')}").hostname
+        except ValueError:
+            nome = None
+        if nome not in self.estado.nomes:
+            raise Recusado(421, "Abra o painel por http://127.0.0.1 ou http://localhost.")
+
+    def _conferir_origem(self) -> None:
+        origem = self.headers.get("Origin")
+        if origem is not None and urlparse(origem).netloc != self.headers.get("Host"):
+            raise Recusado(403, "Alteração pedida por outra página.")
 
     def _conferir_token(self) -> None:
-        enviado = self.headers.get("X-Guarda-Token", "")
-        if not secrets.compare_digest(enviado, self.estado.token):
-            raise repo.ErroDeUso("Token inválido. Recarregue a página.")
+        # em bytes: compare_digest recusa texto com acento e viraria erro 500
+        enviado = self.headers.get("X-Guarda-Token", "").encode("utf-8", "replace")
+        if not secrets.compare_digest(enviado, self.estado.token.encode()):
+            raise Recusado(403, "Token inválido. Recarregue a página.")
 
     def log_message(self, formato: str, *args) -> None:
         # o log padrão do http.server é ruidoso e mostra o caminho completo
@@ -96,6 +139,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         caminho = urlparse(self.path).path
         try:
+            self._conferir_host()
             if caminho in ("/", "/index.html"):
                 return self._pagina()
             if caminho == "/api/estado":
@@ -104,7 +148,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_tabelas()
             if caminho == "/api/eventos":
                 return self._api_eventos()
+            if caminho == "/api/sugestoes":
+                return self._json([s.__dict__ for s in self.estado.repositorio.sugestoes()])
             return self._erro(404, "Rota não encontrada.")
+        except Recusado as e:
+            return self._erro(e.status, str(e))
         except repo.ErroDeUso as e:
             return self._erro(400, str(e))
         except Exception:
@@ -114,8 +162,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         caminho = urlparse(self.path).path
         try:
+            self._conferir_host()
             if self.estado.somente_leitura:
                 return self._erro(403, "Painel aberto em modo somente leitura.")
+            self._conferir_origem()
             self._conferir_token()
 
             if caminho == "/api/tabela":
@@ -123,6 +173,8 @@ class Handler(BaseHTTPRequestHandler):
             if caminho == "/api/config":
                 return self._api_salvar_config()
             return self._erro(404, "Rota não encontrada.")
+        except Recusado as e:
+            return self._erro(e.status, str(e))
         except repo.ErroDeUso as e:
             return self._erro(400, str(e))
         except Exception:
@@ -131,9 +183,15 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- implementação ----------------------------------------------------
     def _pagina(self) -> None:
+        nonce = secrets.token_urlsafe(16)
         html = (PASTA / "index.html").read_text(encoding="utf-8")
-        html = html.replace("{{TOKEN}}", self.estado.token)
-        self._responder(200, html.encode("utf-8"), "text/html; charset=utf-8")
+        html = html.replace("{{TOKEN}}", self.estado.token).replace("{{NONCE}}", nonce)
+        self._responder(
+            200,
+            html.encode("utf-8"),
+            "text/html; charset=utf-8",
+            politica=f"; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'",
+        )
 
     def _api_estado(self) -> None:
         tabelas = self.estado.repositorio.tabelas()
@@ -183,11 +241,14 @@ class Handler(BaseHTTPRequestHandler):
         for campo in ("esquema", "tabela", "motivo"):
             if not str(corpo.get(campo) or "").strip():
                 raise repo.ErroDeUso(f"Campo '{campo}' é obrigatório.")
+        # bool("false") é True: converter ligaria a tabela que se quis desligar
+        if not isinstance(corpo.get("ativo"), bool):
+            raise repo.ErroDeUso("Campo 'ativo' é obrigatório e precisa ser true ou false.")
 
         self.estado.repositorio.salvar_tabela(
             esquema=str(corpo["esquema"]),
             tabela=str(corpo["tabela"]),
-            ativo=bool(corpo.get("ativo", True)),
+            ativo=corpo["ativo"],
             limite_delete=corpo.get("limite_delete"),
             limite_update=corpo.get("limite_update"),
             motivo=str(corpo["motivo"]),
@@ -210,23 +271,28 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
 
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, endereco: tuple[str, int], estado: Estado) -> None:
+        self.estado = estado
+        super().__init__(endereco, type("HandlerConfigurado", (Handler,), {"estado": estado}))
+
+
 def criar_servidor(
     repositorio,
     host: str = "127.0.0.1",
     porta: int = 8777,
     somente_leitura: bool = False,
     quem: str | None = None,
-) -> ThreadingHTTPServer:
+) -> Servidor:
     estado = Estado(
         repositorio=repositorio,
         somente_leitura=somente_leitura,
         quem=quem or _quem_sou_eu(),
+        nomes=NOMES_LOCAIS | {host.lower()},
     )
-    classe = type("HandlerConfigurado", (Handler,), {"estado": estado})
-    servidor = ThreadingHTTPServer((host, porta), classe)
-    servidor.daemon_threads = True
-    servidor.estado = estado  # type: ignore[attr-defined]
-    return servidor
+    return Servidor((host, porta), estado)
 
 
 def _quem_sou_eu() -> str:
@@ -259,10 +325,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for fluxo in (sys.stdout, sys.stderr):
         if hasattr(fluxo, "reconfigure"):
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
-            except (ValueError, OSError):
-                pass
 
     try:
         repositorio = repo.criar(args.engine, args.dsn)

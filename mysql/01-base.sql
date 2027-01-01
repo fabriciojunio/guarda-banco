@@ -1,6 +1,6 @@
 -- =====================================================================
 -- Guarda: trilhos de segurança contra DML destrutivo acidental
--- MySQL 8.0 / MariaDB 10.5+: etapa 1 de 4
+-- MySQL 8.0.30 ou superior: etapa 1 de 4
 --
 -- Execute com um usuário que tenha SUPER (ou SYSTEM_VARIABLES_ADMIN),
 -- CREATE ROUTINE, TRIGGER e SELECT em performance_schema.
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS guarda.evento (
     id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     ocorrido_em     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     resultado       ENUM('permitido', 'liberado', 'configuracao') NOT NULL,
-    comando         VARCHAR(30) NOT NULL,
+    comando         VARCHAR(300) NOT NULL,
     esquema         VARCHAR(64) NULL,
     tabela          VARCHAR(64) NULL,
     linhas_ao_menos BIGINT NULL,
@@ -77,6 +77,9 @@ CREATE TABLE IF NOT EXISTS guarda.evento (
     KEY evento_ocorrido_em_ix (ocorrido_em),
     KEY evento_tabela_ix (esquema, tabela, ocorrido_em)
 ) ENGINE = InnoDB;
+
+-- Instalação antiga tinha 30 posições, e "PAINEL CONFIG chave=valor" não cabe
+ALTER TABLE guarda.evento MODIFY comando VARCHAR(300) NOT NULL;
 
 DELIMITER $$
 

@@ -95,12 +95,13 @@ set search_path = pg_catalog, guarda
 as $$
 declare
     v_nome      text;
-    v_manut_ant text := coalesce(current_setting('guarda.manutencao', true), 'nao');
+    v_manut_ant text := coalesce(current_setting('guarda.manutencao', true), '');
 begin
     -- o event trigger de DDL bloqueia DROP de trigger do guard, inclusive
     -- este. Liga a manutenção só pelo tempo dos drops e devolve o valor
     -- anterior, para não deixar a transação inteira sem proteção.
-    perform set_config('guarda.manutencao', 'sim', true);
+    perform txid_current();
+    perform set_config('guarda.manutencao', guarda.assinar('manutencao', ''), true);
 
     for v_nome in
         select t.tgname
@@ -109,7 +110,11 @@ begin
           join pg_namespace n on n.oid = c.relnamespace
          where n.nspname = p_esquema
            and c.relname = p_tabela
-           and t.tgname like 'guarda\_%'
+           and not t.tgisinternal
+           -- pela função e não pelo nome: trigger renomeada que sobrasse
+           -- aqui faria cada linha contar em dobro depois de reinstalar
+           and t.tgfoid in (select p.oid from pg_proc p
+                             where p.pronamespace = 'guarda'::regnamespace)
     loop
         execute format('drop trigger %I on %I.%I', v_nome, p_esquema, p_tabela);
     end loop;
@@ -191,6 +196,27 @@ $$;
 -- ---------------------------------------------------------------------
 -- Verificação: o que ficou de fora
 -- ---------------------------------------------------------------------
+-- Estar no catálogo não basta: trigger com DISABLE, ou com ENABLE REPLICA,
+-- continua lá e não dispara. Conta só as que disparam em sessão comum.
+create or replace function guarda.esta_protegida(p_tabela oid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, guarda
+as $$
+    select count(distinct (p.proname, t.tgtype))
+           filter (where p.proname <> 'checar_truncate')
+           = case c.relkind when 'r' then 6 else 4 end
+      from pg_class c
+      left join pg_trigger t
+             on t.tgrelid = c.oid and not t.tgisinternal and t.tgenabled in ('O', 'A')
+      left join pg_proc p
+             on p.oid = t.tgfoid and p.pronamespace = 'guarda'::regnamespace
+     where c.oid = p_tabela
+     group by c.relkind;
+$$;
+
 create or replace view guarda.sem_protecao as
 select n.nspname  as esquema,
        c.relname  as tabela,
@@ -201,16 +227,27 @@ select n.nspname  as esquema,
  where c.relkind in ('r', 'p')
    and n.nspname not in ('guarda', 'pg_catalog', 'information_schema')
    and n.nspname not like 'pg\_%'
-   and not exists (
-        select 1 from pg_trigger t
-         where t.tgrelid = c.oid
-           and t.tgname = case when c.relkind = 'r'
-                               then 'guarda_conta_delete'
-                               else 'guarda_ini_delete' end
-   );
+   and not guarda.esta_protegida(c.oid);
 
 comment on view guarda.sem_protecao is
-    'Tabelas que não têm o guard instalado. Deve ficar vazia.';
+    'Tabelas sem o guard, ou com ele desativado. Deve ficar vazia.';
+
+-- A política é ligada pelo nome. Se a tabela é removida ou renomeada, a linha
+-- fica para trás, e a próxima tabela com aquele nome herda a regra antiga.
+create or replace view guarda.politica_orfa as
+select p.esquema, p.tabela, p.ativo, p.limite_delete, p.limite_update, p.observacao
+  from guarda.politica p
+ where not exists (
+           select 1
+             from pg_class c
+             join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = p.esquema
+              and c.relname = p.tabela
+              and c.relkind in ('r', 'p'))
+ order by p.ativo, p.esquema, p.tabela;
+
+comment on view guarda.politica_orfa is
+    'Política de tabela que não existe mais. Com ativo = false, a próxima tabela com esse nome nasce desligada.';
 
 -- ---------------------------------------------------------------------
 -- Relatórios operacionais
@@ -245,7 +282,8 @@ select pid,
 comment on view guarda.transacoes_presas is
     'Transação aberta e esquecida segurando lock. Causa comum de "o sistema travou".';
 
-grant select on guarda.sem_protecao, guarda.painel_30d, guarda.transacoes_presas to public;
+grant select on guarda.sem_protecao, guarda.politica_orfa, guarda.transacoes_presas to public;
+revoke select on guarda.painel_30d from public;
 
 -- Instalar e desinstalar são SECURITY DEFINER e ligam o modo manutenção.
 -- Não podem ficar acessíveis a quem opera o banco no dia a dia.
@@ -260,5 +298,6 @@ revoke all on function guarda.desinstalar_esquema(text)       from public;
 drop event trigger if exists guarda_et_create;
 create event trigger guarda_et_create
     on ddl_command_end
-    when tag in ('CREATE TABLE')
+    -- CREATE SCHEMA entra porque aceita CREATE TABLE no mesmo comando
+    when tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE SCHEMA')
     execute procedure guarda.adotar_novas_tabelas();

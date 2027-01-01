@@ -16,19 +16,30 @@
 -- ---------------------------------------------------------------------
 create or replace function guarda.eh_admin()
 returns boolean
-language plpgsql
+language sql
 stable
 security definer
 set search_path = pg_catalog, guarda
 as $$
-declare
-    v_papel text := guarda.txt_config('papel_admin');
-begin
-    if v_papel is null or not exists (select 1 from pg_roles where rolname = v_papel) then
-        return false;
-    end if;
-    return pg_has_role(session_user, v_papel, 'member');
-end;
+    -- pg_has_role() responde sim para todo superusuário, mesmo fora do
+    -- papel. Como o DROP na janela errada costuma vir justamente de uma
+    -- sessão de superusuário, aqui vale só a participação declarada.
+    with recursive participa (papel) as (
+        select m.roleid
+          from pg_auth_members m
+          join pg_roles r on r.oid = m.member
+         where r.rolname = session_user
+        union
+        select m.roleid
+          from pg_auth_members m
+          join participa p on p.papel = m.member
+    )
+    select exists (
+        select 1
+          from participa p
+          join pg_roles r on r.oid = p.papel
+         where r.rolname = guarda.txt_config('papel_admin')
+    );
 $$;
 
 -- ---------------------------------------------------------------------
@@ -51,7 +62,7 @@ begin
         ambiente, usuario, usuario_efetivo, aplicacao, host_cliente, pid
     ) values (
         p_resultado, p_comando, p_objeto, guarda.motivo(),
-        guarda.txt_config('ambiente'), session_user, current_user,
+        guarda.txt_config('ambiente'), session_user, guarda.usuario_efetivo(),
         nullif(current_setting('application_name', true), ''),
         coalesce(host(inet_client_addr()), 'local'),
         pg_backend_pid()
@@ -142,16 +153,22 @@ begin
         return;
     end if;
 
+    -- Procura pela função, e não pelo nome da trigger: quem renomeia a
+    -- trigger para escondê-la não muda a função que ela chama. O estado
+    -- 'R' também conta como desligada, porque ENABLE REPLICA TRIGGER faz
+    -- a trigger só disparar em sessão de replicação.
     select string_agg(format('%s.%s -> %s', n.nspname, c.relname, t.tgname), ', ')
       into v_desligadas
       from pg_trigger t
+      join pg_proc p      on p.oid = t.tgfoid
+      join pg_namespace f on f.oid = p.pronamespace
       join pg_class c     on c.oid = t.tgrelid
       join pg_namespace n on n.oid = c.relnamespace
-     where t.tgname like 'guarda\_%'
-       and t.tgenabled = 'D';
+     where f.nspname = 'guarda'
+       and (t.tgenabled in ('D', 'R') or t.tgname not like 'guarda\_%');
 
     if v_desligadas is not null then
-        raise exception 'GUARDA: desativar a proteção não é permitido (%).', v_desligadas
+        raise exception 'GUARDA: desativar ou renomear a proteção não é permitido (%).', v_desligadas
             using hint = 'Para desligar em uma tabela, use guarda.politica.ativo = false, '
                       || 'que fica registrado e auditável.';
     end if;
@@ -175,7 +192,7 @@ begin
     for r in
         select objid, schema_name
           from pg_event_trigger_ddl_commands()
-         where command_tag = 'CREATE TABLE'
+         where command_tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
            and object_type in ('table')
            and coalesce(schema_name, '') not in ('guarda', 'pg_catalog', 'information_schema')
            and coalesce(schema_name, '') not like 'pg\_temp%'
@@ -204,7 +221,7 @@ create event trigger guarda_et_drop
 drop event trigger if exists guarda_et_alter;
 create event trigger guarda_et_alter
     on ddl_command_end
-    when tag in ('ALTER TABLE')
+    when tag in ('ALTER TABLE', 'ALTER TRIGGER')
     execute procedure guarda.proteger_alter();
 
 -- Este é criado em 04-instalador.sql, depois que guarda.instalar existe.

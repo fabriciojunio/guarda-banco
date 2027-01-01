@@ -94,54 +94,49 @@ END $$
 -- ---------------------------------------------------------------------
 -- Geração das instruções
 -- ---------------------------------------------------------------------
+-- A saída vai para um cliente com conta de administrador, e o nome da
+-- tabela foi escolhido por outra pessoa. Por isso todo nome passa por
+-- guarda.crase() ou QUOTE(), nunca entra cru na instrução.
+DROP FUNCTION IF EXISTS guarda.crase $$
+CREATE FUNCTION guarda.crase(p_nome VARCHAR(80))
+RETURNS VARCHAR(200)
+DETERMINISTIC
+NO SQL
+RETURN CONCAT('`', REPLACE(p_nome, '`', '``'), '`') $$
+
 DROP PROCEDURE IF EXISTS guarda.gerar $$
 CREATE PROCEDURE guarda.gerar(IN p_esquema VARCHAR(64))
 BEGIN
-    SELECT CONCAT(
-               'DROP TRIGGER IF EXISTS `', t.TABLE_SCHEMA, '`.`guarda_del_', t.TABLE_NAME, '`;'
-           ) AS instrucao, 1 AS ordem, t.TABLE_NAME AS tabela
-      FROM information_schema.TABLES t
-     WHERE t.TABLE_TYPE = 'BASE TABLE'
-       AND t.TABLE_SCHEMA = p_esquema
-
+    WITH alvo AS (
+        SELECT t.TABLE_NAME AS tabela,
+               CONCAT(guarda.crase(t.TABLE_SCHEMA), '.', guarda.crase(t.TABLE_NAME)) AS nome,
+               CONCAT(guarda.crase(t.TABLE_SCHEMA), '.',
+                      guarda.crase(CONCAT('guarda_', c.prefixo, '_', t.TABLE_NAME))) AS gatilho,
+               CONCAT_WS(', ', QUOTE(t.TABLE_SCHEMA), QUOTE(t.TABLE_NAME),
+                         QUOTE(c.comando)) AS argumentos,
+               c.comando
+          FROM information_schema.TABLES t
+         CROSS JOIN (SELECT 'del' AS prefixo, 'DELETE' AS comando
+                     UNION ALL SELECT 'upd', 'UPDATE') c
+         WHERE t.TABLE_TYPE = 'BASE TABLE'
+           AND t.TABLE_SCHEMA = p_esquema
+    )
+    SELECT CONCAT('DROP TRIGGER IF EXISTS ', gatilho, ';') AS instrucao,
+           1 AS ordem, tabela
+      FROM alvo
     UNION ALL
-    SELECT CONCAT(
-               'DROP TRIGGER IF EXISTS `', t.TABLE_SCHEMA, '`.`guarda_upd_', t.TABLE_NAME, '`;'
-           ), 2, t.TABLE_NAME
-      FROM information_schema.TABLES t
-     WHERE t.TABLE_TYPE = 'BASE TABLE'
-       AND t.TABLE_SCHEMA = p_esquema
-
-    UNION ALL
-    SELECT CONCAT(
-               'CREATE TRIGGER `', t.TABLE_SCHEMA, '`.`guarda_del_', t.TABLE_NAME,
-               '` BEFORE DELETE ON `', t.TABLE_SCHEMA, '`.`', t.TABLE_NAME,
-               '` FOR EACH ROW CALL guarda.checar(''', t.TABLE_SCHEMA, ''', ''',
-               t.TABLE_NAME, ''', ''DELETE'');'
-           ), 3, t.TABLE_NAME
-      FROM information_schema.TABLES t
-     WHERE t.TABLE_TYPE = 'BASE TABLE'
-       AND t.TABLE_SCHEMA = p_esquema
-
-    UNION ALL
-    SELECT CONCAT(
-               'CREATE TRIGGER `', t.TABLE_SCHEMA, '`.`guarda_upd_', t.TABLE_NAME,
-               '` BEFORE UPDATE ON `', t.TABLE_SCHEMA, '`.`', t.TABLE_NAME,
-               '` FOR EACH ROW CALL guarda.checar(''', t.TABLE_SCHEMA, ''', ''',
-               t.TABLE_NAME, ''', ''UPDATE'');'
-           ), 4, t.TABLE_NAME
-      FROM information_schema.TABLES t
-     WHERE t.TABLE_TYPE = 'BASE TABLE'
-       AND t.TABLE_SCHEMA = p_esquema
-
+    SELECT CONCAT('CREATE TRIGGER ', gatilho, ' BEFORE ', comando, ' ON ', nome,
+                  ' FOR EACH ROW CALL guarda.checar(', argumentos, ');'),
+           2, tabela
+      FROM alvo
      ORDER BY tabela, ordem;
 END $$
 
 DROP PROCEDURE IF EXISTS guarda.gerar_remocao $$
 CREATE PROCEDURE guarda.gerar_remocao(IN p_esquema VARCHAR(64))
 BEGIN
-    SELECT CONCAT('DROP TRIGGER IF EXISTS `', tr.TRIGGER_SCHEMA, '`.`',
-                  tr.TRIGGER_NAME, '`;') AS instrucao
+    SELECT CONCAT('DROP TRIGGER IF EXISTS ', guarda.crase(tr.TRIGGER_SCHEMA), '.',
+                  guarda.crase(tr.TRIGGER_NAME), ';') AS instrucao
       FROM information_schema.TRIGGERS tr
      WHERE tr.TRIGGER_SCHEMA = p_esquema
        AND LEFT(tr.TRIGGER_NAME, 7) = 'guarda_'

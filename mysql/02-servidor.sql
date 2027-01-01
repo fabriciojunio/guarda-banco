@@ -9,9 +9,7 @@
 -- Erro 1175. Vale para conexões novas, e é a defesa que continua de pé
 -- mesmo se o performance_schema estiver desligado.
 --
--- SET PERSIST exige MySQL 8.0. No MariaDB, coloque em my.cnf:
---     [mysqld]
---     sql_safe_updates = ON
+-- SET PERSIST grava no servidor e sobrevive ao reinício.
 -- ---------------------------------------------------------------------
 SET PERSIST sql_safe_updates = ON;
 
@@ -32,12 +30,25 @@ SELECT t.TABLE_SCHEMA AS esquema,
  WHERE t.TABLE_TYPE = 'BASE TABLE'
    AND t.TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema',
                               'sys', 'guarda')
-   AND NOT EXISTS (
-        SELECT 1 FROM information_schema.TRIGGERS tr
+   -- Uma para DELETE e outra para UPDATE. Com uma só, metade da tabela
+   -- está aberta e ela não pode sair desta lista.
+   AND (SELECT COUNT(DISTINCT tr.EVENT_MANIPULATION)
+          FROM information_schema.TRIGGERS tr
          WHERE tr.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA
            AND tr.EVENT_OBJECT_TABLE  = t.TABLE_NAME
-           AND LEFT(tr.TRIGGER_NAME, 7) = 'guarda_'
-   );
+           AND tr.EVENT_MANIPULATION IN ('DELETE', 'UPDATE')
+           AND LEFT(tr.TRIGGER_NAME, 7) = 'guarda_') < 2;
+
+-- Política de tabela que não existe mais. Com ativo = 0, a próxima tabela com
+-- esse nome nasce desligada.
+CREATE OR REPLACE VIEW guarda.politica_orfa AS
+SELECT p.esquema, p.tabela, p.ativo, p.limite_delete, p.limite_update, p.observacao
+  FROM guarda.politica p
+ WHERE NOT EXISTS (SELECT 1
+                     FROM information_schema.TABLES t
+                    WHERE t.TABLE_SCHEMA = p.esquema
+                      AND t.TABLE_NAME   = p.tabela
+                      AND t.TABLE_TYPE   = 'BASE TABLE');
 
 -- Ponto cego conhecido: o MySQL não dispara trigger em ação de chave
 -- estrangeira. Tudo que estiver nesta lista sai do alcance do guard.

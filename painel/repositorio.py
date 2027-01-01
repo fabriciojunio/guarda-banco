@@ -11,7 +11,11 @@ de catálogo, e mesmo esses vão como parâmetro.
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 
@@ -54,6 +58,16 @@ class Evento:
     aplicacao: str | None
 
 
+@dataclass
+class Sugestao:
+    esquema: str
+    tabela: str
+    comando: str
+    limite_atual: int
+    limite_sugerido: int
+    motivo: str
+
+
 MOTIVO_MINIMO = 15
 
 
@@ -73,17 +87,46 @@ def validar_motivo(motivo: str | None) -> str:
 
 
 def validar_limite(valor: Any, nome: str) -> int | None:
+    """Só dígitos de 0 a 9. int() aceitaria "5_000", 1.9 e True."""
     if valor is None or valor == "":
         return None
-    try:
-        numero = int(valor)
-    except (TypeError, ValueError):
-        raise ErroDeUso(f"{nome} precisa ser um número inteiro.") from None
+    texto = str(valor).strip() if isinstance(valor, int | str) else ""
+    if isinstance(valor, bool) or not texto.removeprefix("-").isdecimal() or not texto.isascii():
+        raise ErroDeUso(f"{nome} precisa ser um número inteiro.")
+    numero = int(texto)
     if numero < 0:
         raise ErroDeUso(f"{nome} não pode ser negativo.")
     if numero > 1_000_000_000:
         raise ErroDeUso(f"{nome} está absurdamente alto, confira o valor.")
     return numero
+
+
+CHAVES_NUMERICAS = {
+    "limite_delete_padrao",
+    "limite_update_padrao",
+    "limite_transacao_padrao",
+    "registrar_acima_de",
+    "janela_liberacao_seg",
+}
+CHAVES_SIM_NAO = {"exigir_justificativa", "proteger_ddl", "exigir_performance_schema"}
+# papel_admin fica de fora: trocar o papel daria poder de DDL a quem está na tela
+CHAVES_EDITAVEIS = CHAVES_NUMERICAS | CHAVES_SIM_NAO | {"ambiente"}
+
+
+def validar_config(chave: str, valor: Any) -> str:
+    """Devolve o valor como ele deve ser gravado."""
+    if chave not in CHAVES_EDITAVEIS:
+        raise ErroDeUso(f"Chave '{chave}' não pode ser alterada pelo painel.")
+    texto = str(valor).strip()
+    if not texto:
+        raise ErroDeUso("Valor não pode ficar vazio.")
+    if len(texto) > 200:
+        raise ErroDeUso("Valor longo demais.")
+    if chave in CHAVES_NUMERICAS:
+        return str(validar_limite(valor, chave))
+    if chave in CHAVES_SIM_NAO and texto not in ("sim", "nao"):
+        raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
+    return texto
 
 
 class Repositorio(Protocol):
@@ -92,6 +135,7 @@ class Repositorio(Protocol):
     def config(self) -> dict[str, str]: ...
     def tabelas(self) -> list[Tabela]: ...
     def eventos(self, limite: int = 100) -> list[Evento]: ...
+    def sugestoes(self) -> list[Sugestao]: ...
     def salvar_tabela(
         self,
         esquema: str,
@@ -109,16 +153,6 @@ class Repositorio(Protocol):
 # ---------------------------------------------------------------------------
 # Base com o que não depende de engine
 # ---------------------------------------------------------------------------
-CHAVES_EDITAVEIS = {
-    "limite_delete_padrao",
-    "limite_update_padrao",
-    "registrar_acima_de",
-    "exigir_justificativa",
-    "proteger_ddl",
-    "ambiente",
-    "janela_liberacao_seg",
-    "exigir_performance_schema",
-}
 
 
 class RepositorioSQL:
@@ -135,49 +169,73 @@ class RepositorioSQL:
 
     def __init__(self, conexao: Any) -> None:
         self.conexao = conexao
+        self._trava = threading.Lock()
+
+    @contextmanager
+    def _transacao(self) -> Iterator[Any]:
+        """Uma transação por vez, sempre encerrada, mesmo só para ler.
+
+        A conexão é uma só e o servidor atende cada aba numa linha. Transação
+        de leitura esquecida aberta segura o vacuum do banco inteiro, e no
+        MySQL congela o que a tela mostra.
+        """
+        with self._trava, self.conexao.cursor() as cur:
+            try:
+                yield cur
+            except BaseException:
+                self.conexao.rollback()
+                raise
+            self.conexao.commit()
+
+    def _ler_tabelas(self, cur: Any) -> list[Tabela]:
+        cur.execute(self.SQL_TABELAS)
+        return [
+            Tabela(
+                esquema=str(linha[0]),
+                tabela=str(linha[1]),
+                instalada=bool(linha[2]),
+                ativo=bool(linha[3]),
+                limite_delete=None if linha[4] is None else int(linha[4]),
+                limite_update=None if linha[5] is None else int(linha[5]),
+                linhas_estimadas=max(int(linha[6] or 0), 0),
+                observacao=None if linha[7] is None else str(linha[7]),
+            )
+            for linha in cur.fetchall()
+        ]
 
     # -- leitura ----------------------------------------------------------
     def config(self) -> dict[str, str]:
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(self.SQL_CONFIG)
             return {str(linha[0]): str(linha[1]) for linha in cur.fetchall()}
 
     def tabelas(self) -> list[Tabela]:
-        with self.conexao.cursor() as cur:
-            cur.execute(self.SQL_TABELAS)
-            return [
-                Tabela(
-                    esquema=str(l[0]),
-                    tabela=str(l[1]),
-                    instalada=bool(l[2]),
-                    ativo=bool(l[3]),
-                    limite_delete=None if l[4] is None else int(l[4]),
-                    limite_update=None if l[5] is None else int(l[5]),
-                    linhas_estimadas=max(int(l[6] or 0), 0),
-                    observacao=None if l[7] is None else str(l[7]),
-                )
-                for l in cur.fetchall()
-            ]
+        with self._transacao() as cur:
+            return self._ler_tabelas(cur)
 
     def eventos(self, limite: int = 100) -> list[Evento]:
         limite = max(1, min(int(limite), 500))
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
             cur.execute(self.SQL_EVENTOS.format(limite=limite))
             return [
                 Evento(
-                    ocorrido_em=str(l[0]),
-                    resultado=str(l[1]),
-                    comando=str(l[2]),
-                    esquema=None if l[3] is None else str(l[3]),
-                    tabela=None if l[4] is None else str(l[4]),
-                    linhas=None if l[5] is None else int(l[5]),
-                    limite=None if l[6] is None else int(l[6]),
-                    justificativa=None if l[7] is None else str(l[7]),
-                    usuario=None if l[8] is None else str(l[8]),
-                    aplicacao=None if l[9] is None else str(l[9]),
+                    ocorrido_em=str(linha[0]),
+                    resultado=str(linha[1]),
+                    comando=str(linha[2]),
+                    esquema=None if linha[3] is None else str(linha[3]),
+                    tabela=None if linha[4] is None else str(linha[4]),
+                    linhas=None if linha[5] is None else int(linha[5]),
+                    limite=None if linha[6] is None else int(linha[6]),
+                    justificativa=None if linha[7] is None else str(linha[7]),
+                    usuario=None if linha[8] is None else str(linha[8]),
+                    aplicacao=None if linha[9] is None else str(linha[9]),
                 )
-                for l in cur.fetchall()
+                for linha in cur.fetchall()
             ]
+
+    def sugestoes(self) -> list[Sugestao]:
+        """Só o PostgreSQL tem a análise, e mesmo nele a etapa 6 é opcional."""
+        return []
 
     # -- escrita ----------------------------------------------------------
     def salvar_tabela(
@@ -199,7 +257,9 @@ class RepositorioSQL:
 
         acao = "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU"
 
-        with self.conexao.cursor() as cur:
+        with self._transacao() as cur:
+            if not any((t.esquema, t.tabela) == (esquema, tabela) for t in self._ler_tabelas(cur)):
+                raise ErroDeUso(f"Tabela {esquema}.{tabela} não existe.")
             cur.execute(
                 self.SQL_UPSERT_POLITICA,
                 (esquema, tabela, limite_delete, limite_update, 1 if ativo else 0, motivo),
@@ -208,41 +268,25 @@ class RepositorioSQL:
                 self.SQL_INSERT_EVENTO,
                 (acao, esquema, tabela, limite_delete, motivo, quem),
             )
-        self.conexao.commit()
 
     def salvar_config(self, chave: str, valor: str, motivo: str, quem: str) -> None:
         motivo = validar_motivo(motivo)
+        valor = validar_config(chave, valor)
 
-        if chave not in CHAVES_EDITAVEIS:
-            raise ErroDeUso(f"Chave '{chave}' não pode ser alterada pelo painel.")
-
-        valor = str(valor).strip()
-        if not valor:
-            raise ErroDeUso("Valor não pode ficar vazio.")
-        if len(valor) > 200:
-            raise ErroDeUso("Valor longo demais.")
-
-        if chave.startswith("limite_") or chave in ("registrar_acima_de", "janela_liberacao_seg"):
-            validar_limite(valor, chave)
-        if chave in ("exigir_justificativa", "proteger_ddl", "exigir_performance_schema"):
-            if valor not in ("sim", "nao"):
-                raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
-
-        with self.conexao.cursor() as cur:
-            cur.execute(self.SQL_UPDATE_CONFIG, (valor, chave))
-            if cur.rowcount == 0:
+        with self._transacao() as cur:
+            # não dá para usar rowcount: no MySQL ele é 0 quando o valor é o mesmo
+            cur.execute(self.SQL_CONFIG)
+            if chave not in {linha[0] for linha in cur.fetchall()}:
                 raise ErroDeUso(f"Chave '{chave}' não existe em guarda.config.")
+            cur.execute(self.SQL_UPDATE_CONFIG, (valor, chave))
             cur.execute(
                 self.SQL_INSERT_EVENTO,
                 (f"PAINEL CONFIG {chave}={valor}", None, None, None, motivo, quem),
             )
-        self.conexao.commit()
 
     def fechar(self) -> None:
-        try:
+        with suppress(Exception):
             self.conexao.close()
-        except Exception:
-            pass
 
 
 # ---------------------------------------------------------------------------
@@ -256,10 +300,7 @@ class RepositorioPostgres(RepositorioSQL):
     SQL_TABELAS = """
         select n.nspname                          as esquema,
                c.relname                          as tabela,
-               exists (select 1 from pg_trigger t
-                        where t.tgrelid = c.oid
-                          and t.tgname like 'guarda\\_%'
-                          and not t.tgisinternal) as instalada,
+               guarda.esta_protegida(c.oid)       as instalada,
                coalesce(p.ativo, true)            as ativo,
                p.limite_delete,
                p.limite_update,
@@ -307,20 +348,30 @@ class RepositorioPostgres(RepositorioSQL):
                 %s, current_user, 'guarda-painel')
     """
 
+    def sugestoes(self) -> list[Sugestao]:
+        with self._transacao() as cur:
+            cur.execute("select to_regclass('guarda.sugestao_limite') is not null")
+            if not cur.fetchone()[0]:
+                return []
+            cur.execute(
+                "select esquema, tabela, comando, limite_atual, limite_sugerido, motivo "
+                "from guarda.sugestao_limite"
+            )
+            return [Sugestao(*linha) for linha in cur.fetchall()]
+
     @classmethod
     def conectar(cls, dsn: str) -> RepositorioPostgres:
         try:
             import psycopg
         except ImportError as e:
             raise ErroDeUso(
-                "Driver do PostgreSQL não encontrado. Instale com: "
-                "pip install 'psycopg[binary]'"
+                "Driver do PostgreSQL não encontrado. Instale com: pip install 'psycopg[binary]'"
             ) from e
         return cls(psycopg.connect(dsn, autocommit=False))
 
 
 # ---------------------------------------------------------------------------
-# MySQL e MariaDB
+# MySQL
 # ---------------------------------------------------------------------------
 class RepositorioMySQL(RepositorioSQL):
     engine = "mysql"
@@ -330,10 +381,11 @@ class RepositorioMySQL(RepositorioSQL):
     SQL_TABELAS = """
         select t.TABLE_SCHEMA,
                t.TABLE_NAME,
-               exists (select 1 from information_schema.TRIGGERS tr
-                        where tr.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA
-                          and tr.EVENT_OBJECT_TABLE  = t.TABLE_NAME
-                          and left(tr.TRIGGER_NAME, 7) = 'guarda_'),
+               (select count(distinct tr.EVENT_MANIPULATION) = 2
+                  from information_schema.TRIGGERS tr
+                 where tr.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA
+                   and tr.EVENT_OBJECT_TABLE  = t.TABLE_NAME
+                   and left(tr.TRIGGER_NAME, 7) = 'guarda_'),
                coalesce(p.ativo, 1),
                p.limite_delete,
                p.limite_update,
@@ -387,9 +439,7 @@ class RepositorioMySQL(RepositorioSQL):
             raise ErroDeUso(
                 "Driver do MySQL não encontrado. Instale com: pip install PyMySQL"
             ) from e
-        partes = dict(
-            p.split("=", 1) for p in dsn.split() if "=" in p
-        )
+        partes = dict(p.split("=", 1) for p in dsn.split() if "=" in p)
         return cls(
             pymysql.connect(
                 host=partes.get("host", "127.0.0.1"),
@@ -492,6 +542,7 @@ class RepositorioMemoria:
             "ambiente": "homologacao",
             "limite_delete_padrao": "500",
             "limite_update_padrao": "500",
+            "limite_transacao_padrao": "5000",
             "registrar_acima_de": "100",
             "exigir_justificativa": "sim",
             "proteger_ddl": "sim",
@@ -503,8 +554,16 @@ class RepositorioMemoria:
             Tabela("public", "cliente", True, True, None, None, 184_320, None),
             Tabela("public", "pedido", True, True, 2000, 500, 951_004, "tabela quente"),
             Tabela("public", "item_pedido", True, True, None, None, 3_402_881, None),
-            Tabela("public", "log_acesso", True, False, 10000, None, 48_120_004,
-                   "expurgo diario em lotes, OS-4821"),
+            Tabela(
+                "public",
+                "log_acesso",
+                True,
+                False,
+                10000,
+                None,
+                48_120_004,
+                "expurgo diário em lotes, OS-4821",
+            ),
             Tabela("public", "staging_importacao", False, True, None, None, 0, None),
         ]
     )
@@ -519,6 +578,13 @@ class RepositorioMemoria:
     def eventos(self, limite: int = 100) -> list[Evento]:
         return self._eventos[:limite]
 
+    def sugestoes(self) -> list[Sugestao]:
+        (pedido,) = (t for t in self._tabelas if t.tabela == "pedido")
+        if pedido.limite_update != 500:
+            return []
+        motivo = "liberada em 9 dias diferentes, 95% até 1.480 linhas"
+        return [Sugestao("public", "pedido", "UPDATE", 500, 1800, motivo)]
+
     def salvar_tabela(self, esquema, tabela, ativo, limite_delete, limite_update, motivo, quem):
         motivo = validar_motivo(motivo)
         limite_delete = validar_limite(limite_delete, "Limite de DELETE")
@@ -527,35 +593,56 @@ class RepositorioMemoria:
         for i, t in enumerate(self._tabelas):
             if t.esquema == esquema and t.tabela == tabela:
                 self._tabelas[i] = Tabela(
-                    esquema, tabela, t.instalada, ativo,
-                    limite_delete, limite_update, t.linhas_estimadas, motivo,
+                    esquema,
+                    tabela,
+                    t.instalada,
+                    ativo,
+                    limite_delete,
+                    limite_update,
+                    t.linhas_estimadas,
+                    motivo,
                 )
                 break
         else:
             raise ErroDeUso(f"Tabela {esquema}.{tabela} não existe.")
 
-        self._eventos.insert(0, Evento(
-            "2026-07-29 12:00:00", "configuracao",
-            "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU",
-            esquema, tabela, None, limite_delete, motivo, quem, "guarda-painel",
-        ))
+        self._eventos.insert(
+            0,
+            Evento(
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "configuracao",
+                "PAINEL ATIVOU" if ativo else "PAINEL DESATIVOU",
+                esquema,
+                tabela,
+                None,
+                limite_delete,
+                motivo,
+                quem,
+                "guarda-painel",
+            ),
+        )
 
     def salvar_config(self, chave, valor, motivo, quem):
         motivo = validar_motivo(motivo)
-        if chave not in CHAVES_EDITAVEIS:
-            raise ErroDeUso(f"Chave '{chave}' não pode ser alterada pelo painel.")
+        valor = validar_config(chave, valor)
         if chave not in self._config:
             raise ErroDeUso(f"Chave '{chave}' não existe em guarda.config.")
-        if chave.startswith("limite_") or chave in ("registrar_acima_de", "janela_liberacao_seg"):
-            validar_limite(valor, chave)
-        if chave in ("exigir_justificativa", "proteger_ddl", "exigir_performance_schema"):
-            if valor not in ("sim", "nao"):
-                raise ErroDeUso(f"{chave} aceita apenas os valores 'sim' ou 'nao', sem acento.")
-        self._config[chave] = str(valor)
-        self._eventos.insert(0, Evento(
-            "2026-07-29 12:00:00", "configuracao", f"PAINEL CONFIG {chave}={valor}",
-            None, None, None, None, motivo, quem, "guarda-painel",
-        ))
+        self._config[chave] = valor
+        self._eventos.insert(
+            0,
+            Evento(
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "configuracao",
+                f"PAINEL CONFIG {chave}={valor}",
+                None,
+                None,
+                None,
+                None,
+                motivo,
+                quem,
+                "guarda-painel",
+            ),
+        )
 
     def fechar(self) -> None:
         pass
@@ -572,7 +659,7 @@ def criar(engine: str, dsn: str | None) -> Repositorio:
 
     if engine in ("postgresql", "postgres", "pg"):
         return RepositorioPostgres.conectar(dsn)
-    if engine in ("mysql", "mariadb"):
+    if engine == "mysql":
         return RepositorioMySQL.conectar(dsn)
     if engine in ("sqlserver", "mssql"):
         return RepositorioSQLServer.conectar(dsn)

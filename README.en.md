@@ -3,6 +3,8 @@
 *[Leia em português](README.md)*
 
 [![testes](https://github.com/fabriciojunio/guarda-banco/actions/workflows/testes.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/testes.yml)
+[![qualidade](https://github.com/fabriciojunio/guarda-banco/actions/workflows/qualidade.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/qualidade.yml)
+[![segurança](https://github.com/fabriciojunio/guarda-banco/actions/workflows/seguranca.yml/badge.svg)](https://github.com/fabriciojunio/guarda-banco/actions/workflows/seguranca.yml)
 
 Protection against accidental `DELETE` and `UPDATE`, inside the database server.
 
@@ -64,14 +66,43 @@ Not everything is possible in every database. What changes:
 | Destructive DDL | event trigger | DDL trigger | privilege only |
 | New table adopted automatically | yes | yes | no, run the generator |
 | Block is audited | server log | table | no, needs a plugin |
+| A release can be forged | no, it is signed | no, it is signed | **yes**, it is a session variable |
+| Adds up what the transaction deleted | yes, 5,000 rows by default | no | no |
 
 PostgreSQL is the most complete of the three, because of event triggers and statement triggers. MySQL is the most
 limited, and it is worth reading [docs/limitacoes.md](docs/limitacoes.md) before promising protection to your team.
 
-About what has really been run: PostgreSQL 14, 16 and 18 and MySQL 8.4 are exercised in CI on every push, with the
-acceptance test running inside the database. **The SQL Server part has not yet been run on a real server**, because
-there is no practical image to run in CI and I did not have an instance at hand: it is written and reviewed, but run
-`sqlserver/90-teste-aceitacao.sql` in staging before trusting it.
+All three really run in CI on every push: PostgreSQL 13 to 18, MySQL 8.4 and SQL Server 2022, with the acceptance
+test inside the database and a set of attacks from outside.
+
+## What it costs
+
+Measured on PostgreSQL 17, on a Windows laptop, 100 thousand rows, median of 7 runs
+([custo.json](docs/medidas/custo.json)):
+
+| Operation | Without the guard | With the guard |
+|----------|------------:|------------:|
+| Delete 100 thousand rows at once | 0.23 µs per row | 5.12 µs per row |
+| Update 100 thousand rows at once | 2.71 µs per row | 6.79 µs per row |
+| Update one row | 6.3 µs | 40.2 µs |
+
+On a system screen nobody notices 34 millionths of a second. A load that deletes millions of rows does: half a
+minute for every 6 million. That is why the nightly load deserves its own policy.
+
+## Limits that come from history
+
+A guessed limit fails both ways: too low and the team releases everything without reading, too high and it does not
+protect. The `06-analise.sql` step reads the last 90 days of the audit and says where the number does not match the use:
+
+```sql
+SELECT * FROM guarda.sugestao_limite;
+
+-- what would a limit of 2000 have blocked in that history?
+SELECT * FROM guarda.simular_limite('public', 'pedido', 'UPDATE', 2000);
+```
+
+It suggests raising the limit when the same table was released on at least three different days, and lowering it when the
+largest of twenty or more commands did not reach half of it. It is a suggestion: a person applies it, with a reason.
 
 One thing CI showed, worth knowing before installing on MySQL: `sql_safe_updates` blocks a `DELETE` or `UPDATE`
 without a key in the `WHERE` **before** the trigger runs, and `guarda.liberar()` does not override it. In other words,
@@ -82,7 +113,7 @@ on MySQL a large purge always goes in batches. This is explained in [docs/operac
 **Run it in staging first, with the acceptance test.** Each folder has a `90-teste-aceitacao.sql` that creates its own
 schema, tries some fifteen classic accidents and says what passed.
 
-### PostgreSQL 10+
+### PostgreSQL 13 or later
 
 ```bash
 psql -h host -U postgres -d seu_banco -f postgresql/01-base.sql
@@ -92,6 +123,9 @@ psql -h host -U postgres -d seu_banco -f postgresql/04-instalador.sql
 
 # read it first: this file is a recipe and changes roles
 psql -h host -U postgres -d seu_banco -f postgresql/05-papeis.sql
+
+# optional: suggests limits from the audit history
+psql -h host -U postgres -d seu_banco -f postgresql/06-analise.sql
 
 # protect the tables
 psql -h host -U postgres -d seu_banco -c "SELECT * FROM guarda.instalar_esquema('public')"
@@ -114,7 +148,7 @@ sqlcmd -S servidor -d seu_banco -Q "EXEC guarda.instalar_banco"
 sqlcmd -S servidor -d seu_banco -Q "SELECT * FROM guarda.sem_protecao"
 ```
 
-### MySQL 8.0 / MariaDB 10.5+
+### MySQL 8.0.30 or later
 
 Use the `mysql` client or a tool that respects `DELIMITER`.
 
@@ -150,7 +184,7 @@ What supports this:
 |--------------------------|--------------|
 | The server restarted | Trigger and policy live in the database catalog, not in memory. Tested with a real restart. |
 | Someone created a new table | PostgreSQL and SQL Server adopt it right away, through a DDL trigger. MySQL does not have that, which is why the watchdog exists. |
-| Someone tried to remove or disable the trigger | Blocked on PostgreSQL and SQL Server, and recorded. Case B8 of the acceptance test. |
+| Someone tried to remove or disable the trigger | Blocked on PostgreSQL and SQL Server. One exception: on SQL Server the standalone `DISABLE TRIGGER` command raises no DDL event, and the watchdog is what notices it. |
 | A release left on by mistake | Impossible: `guarda.liberar()` is only valid in the current transaction (PostgreSQL) or expires in 60 seconds (SQL Server and MySQL). Closing by itself is the default. |
 | New session, new connection, different client | Irrelevant. The protection belongs to the server, not to the session. |
 | Someone removed it by force, as a superuser | The watchdog puts it back on the next pass and leaves a trace in the audit. |
@@ -231,9 +265,13 @@ blocking. To really remove it there is `99-desinstalar.sql`.
 python lint/guarda_lint.py migracoes/
 
 # in the project repository
-cp lint/pre-commit .git/hooks/pre-commit
+git config guarda.lint /path/to/guarda-banco/lint/guarda_lint.py
+cp /path/to/guarda-banco/lint/pre-commit .git/hooks/pre-commit
 chmod +x .git/hooks/pre-commit
 ```
+
+The hook reads what is going into the commit, not the file on disk, and refuses the commit if it cannot run. Each
+database has its own dialect (`--dialeto postgresql`, `sqlserver` or `mysql`); without the option it tries to guess.
 
 It only needs Python 3.10 or later, with no external dependency. In the Windows console, `chcp 65001` makes the accents
 readable.
@@ -241,12 +279,13 @@ readable.
 ## Tests
 
 ```bash
-# everything that does not need a database
-python ferramentas/testar.py
+pip install --require-hashes -r requisitos/dev.txt
 
-# with a database, also runs the dashboard integration
-export GUARDA_DSN="host=127.0.0.1 port=5432 dbname=lojateste user=postgres"
-python ferramentas/testar.py
+pytest testes/lint testes/painel testes/ferramentas     # no database
+
+# with a TEST server: each test creates its own database and drops it
+export GUARDA_DSN="host=127.0.0.1 port=5432 dbname=postgres user=postgres"
+pytest testes/postgresql
 ```
 
 To validate the SQL without touching any company database, there is a script that starts a disposable PostgreSQL, installs the
@@ -259,22 +298,20 @@ guard, runs the acceptance test and tears everything down at the end:
 
 It needs the PostgreSQL binaries (`scoop install postgresql`).
 
-What is covered today:
+| Folder | Tests | What it proves |
+|-------|-------:|-------------|
+| `testes/postgresql` | 196 | upgrade from version 1, limit, cascade, partitions, transactions, concurrent sessions, forged releases, roles |
+| `testes/painel` | 106 | HTTP attacks (other origins, DNS rebinding, malformed requests), validation, color contrast |
+| `testes/lint` | 76 | rules, dialects and the blind spots that once existed |
+| `testes/sqlserver` | 34 | attacks against the real server |
+| `testes/mysql` | 18 | attacks against the real server |
+| `testes/ferramentas` | 6 | watchdog |
 
-| Suite | Tests | Needs a database |
-|-------|--------|------------------|
-| Linter | 40 | no |
-| Dashboard, HTTP and validations | 35 | no |
-| Dashboard, integration | 8 | yes |
-| PostgreSQL acceptance, inside the database | 17 cases | yes, runs in CI on 14, 16 and 18 |
-| MySQL acceptance, inside the database | 12 cases | yes, runs in CI on 8.4 |
-| SQL Server acceptance, inside the database | 16 cases | yes, **not run yet** |
+Each database folder also has a `90-teste-aceitacao.sql`, which runs without Python, the way a DBA will run it: 17 cases on
+PostgreSQL, 16 on SQL Server and 12 on MySQL.
 
-The dashboard integration test closes the loop: it turns the protection off through the API, confirms that the database now
-accepts the large `DELETE`, turns it back on and confirms that it blocks again. It is the only way to prove that the button on
-the screen really changes the protection.
-
-CI ([.github/workflows/testes.yml](.github/workflows/testes.yml)) runs all of this on PostgreSQL 14, 16 and 18 and on MySQL 8.4.
+The test that closes the loop turns a table off from the dashboard, confirms that the database now accepts the large `DELETE`,
+turns it back on and confirms that it blocks again. It is the only way to prove that the button really changes the protection.
 
 ## Tuning
 
@@ -288,7 +325,7 @@ Limit per table, the setting you will really use:
 
 ```sql
 INSERT INTO guarda.politica (esquema, tabela, limite_delete, limite_update, observacao)
-VALUES ('public', 'log_acesso', 10000, 500, 'tabela de log, expurgo diario em lotes');
+VALUES ('public', 'log_acesso', 10000, 500, 'tabela de log, expurgo diário em lotes');
 ```
 
 Turning it off on one table, on purpose and with a trace:
@@ -303,7 +340,7 @@ VALUES ('public', 'staging_importacao', false, 'staging recriada a cada carga, O
 Three things decide whether this will work or become an inside joke:
 
 1. **Run the acceptance test in staging.** Do not trust the README, trust the test output in your environment.
-2. **Measure the cost.** The trigger runs for each affected row. Measure a typical `DELETE` before and after. If your nightly
+2. **Measure the cost.** The trigger runs for each affected row. Measure it with `ferramentas/medir_custo.py`. If your nightly
    ETL deletes millions of rows, handle those tables in the policy before turning it on in production.
 3. **Agree on the escape valve.** If people do not know how to release a legitimate command, within a week someone asks to turn
    everything off. [docs/operacao.md](docs/operacao.md) is ready to paste in the team channel.
@@ -313,14 +350,19 @@ Three things decide whether this will work or become an inside joke:
 ```
 docs/
   catalogo-incidentes.md   the 27 mistakes collected and where each one is caught
+  implantacao.md           how to bring it to a company, starting without blocking
   operacao.md              runbook: release, investigate, tune, weekly routine
   limitacoes.md            what it does not catch and who can get past it
-postgresql/                01 to 05, acceptance test, uninstall
+  adr/                     design decisions and what was discarded
+  DESIGN.md                dashboard rules and colors
+  medidas/                 output of the cost benchmark
+postgresql/                01 to 06, acceptance test, uninstall
 sqlserver/                 01 to 04, acceptance test, uninstall
 mysql/                     01 to 04, test, uninstall, ProxySQL rules
-painel/                    servidor.py, index.html, repositorio.py, tests
-lint/                      guarda_lint.py, tests, pre-commit hook
-ferramentas/               testar.py, postgres-local.ps1
+painel/                    servidor.py, index.html, repositorio.py
+lint/                      guarda_lint.py, pre-commit hook
+ferramentas/               rearmar.py (watchdog), medir_custo.py, postgres-local.ps1
+testes/                    one folder per subject
 ```
 
 ## What this is not

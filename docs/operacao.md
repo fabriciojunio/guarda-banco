@@ -39,6 +39,12 @@ COMMIT;   -- ou ROLLBACK
 A liberação expira em 60 segundos (`janela_liberacao_seg`). Se você parar
 para pensar, ela fecha e é só chamar de novo.
 
+## Fui bloqueado e nenhum comando passou do limite
+
+Se a mensagem fala em transação, a soma dos comandos desde o `BEGIN` passou de
+`limite_transacao_padrao`. O caminho normal é `COMMIT` entre os lotes. Se tudo
+precisa mesmo ser uma transação só, `guarda.liberar()` vale para a soma também.
+
 ## Agendando o watchdog
 
 A proteção só continua de pé sozinha se alguém estiver conferindo. Em
@@ -183,7 +189,7 @@ mais limpo é subir o limite daquela tabela na política, com observação:
 
 ```sql
 INSERT INTO guarda.politica (esquema, tabela, limite_delete, observacao)
-VALUES ('public', 'log_acesso', 10000, 'tabela de log, expurgo diario em lotes de 5000')
+VALUES ('public', 'log_acesso', 10000, 'tabela de log, expurgo diário em lotes de 5000')
 ON CONFLICT (esquema, tabela) DO UPDATE
    SET limite_delete = excluded.limite_delete,
        observacao    = excluded.observacao;
@@ -250,13 +256,16 @@ SELECT * FROM guarda.sem_protecao;
 SELECT * FROM guarda.politica WHERE ativo = false;      -- deve ter observacao
 SELECT * FROM guarda.triggers_desativados;              -- SQL Server
 
--- 3. o que passou de grande
+-- 3. regra de tabela que não existe mais, esperando a próxima com o mesmo nome
+SELECT * FROM guarda.politica_orfa;
+
+-- 4. o que passou de grande
 SELECT * FROM guarda.painel_30d ORDER BY dia DESC;
 
--- 4. transação aberta e esquecida segurando lock
+-- 5. transação aberta e esquecida segurando lock
 SELECT * FROM guarda.transacoes_presas;
 
--- 5. MySQL: instrumentação continua de pé depois do último upgrade
+-- 6. MySQL: instrumentação continua de pé depois do último upgrade
 CALL guarda.diagnostico();
 ```
 
@@ -281,6 +290,22 @@ Restauração de dump é caso à parte: `pg_restore --clean` roda uma
 sequência de `DROP` e vai bater no event trigger. Rode dentro de
 `BEGIN; SELECT guarda.manutencao();` ou desinstale, restaure e instale de
 novo.
+
+## Recalibrar os limites
+
+No PostgreSQL, com a etapa `06-analise.sql` instalada:
+
+```sql
+SELECT esquema, tabela, comando, limite_atual, limite_sugerido, motivo
+  FROM guarda.sugestao_limite;
+
+-- antes de aplicar, o que o número novo teria feito com o histórico?
+SELECT * FROM guarda.simular_limite('public', 'pedido', 'UPDATE', 2000);
+```
+
+O painel mostra as mesmas sugestões no topo da tela. Subir limite também é
+decisão: se a tabela é liberada todo dia, talvez o job precise de lote, e não de
+limite maior.
 
 ## Mudar limite global
 

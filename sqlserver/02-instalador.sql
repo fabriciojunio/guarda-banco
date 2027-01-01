@@ -82,7 +82,22 @@ END';
             '{ESQ}',  REPLACE(@esquema, '''', '''''')),
             '{TAB}',  REPLACE(@tabela,  '''', ''''''));
 
-    EXEC sys.sp_executesql @sql;
+    /* reinstalar é ALTER TRIGGER, que o DDL trigger barra. A manutenção fica
+       ligada só durante os dois comandos e volta ao que era. */
+    DECLARE @antes sql_variant = SESSION_CONTEXT(N'guarda_manutencao');
+    DECLARE @liga  nvarchar(max) = CONCAT(N'ENABLE TRIGGER ', QUOTENAME(@esquema), N'.',
+        QUOTENAME(@trg), N' ON ', QUOTENAME(@esquema), N'.', QUOTENAME(@tabela), N';');
+
+    EXEC guarda.manutencao 1;
+    BEGIN TRY
+        EXEC sys.sp_executesql @sql;
+        EXEC sys.sp_executesql @liga;
+    END TRY
+    BEGIN CATCH
+        EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = @antes;
+        THROW;
+    END CATCH
+    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = @antes;
 END
 GO
 
@@ -108,9 +123,9 @@ BEGIN
 
     IF LEN(@sql) > 0
     BEGIN
-        EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+        EXEC guarda.manutencao 1;
         EXEC sys.sp_executesql @sql;
-        EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+        EXEC guarda.manutencao 0;
     END
 END
 GO
@@ -169,9 +184,9 @@ BEGIN
       JOIN sys.schemas s ON s.schema_id = t.schema_id
      WHERE tr.name LIKE 'guarda[_]dml[_]%';
 
-    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+    EXEC guarda.manutencao 1;
     IF LEN(@sql) > 0 EXEC sys.sp_executesql @sql;
-    EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+    EXEC guarda.manutencao 0;
 END
 GO
 
@@ -186,14 +201,25 @@ SELECT s.name AS esquema,
           FROM sys.dm_db_partition_stats ps
          WHERE ps.object_id = t.object_id AND ps.index_id IN (0, 1)) AS linhas,
        CASE WHEN t.is_memory_optimized = 1 THEN 'memory optimized, não aceita trigger'
-            ELSE 'sem trigger do guarda' END AS motivo
+            ELSE 'sem trigger do guarda, ou trigger desativada' END AS motivo
   FROM sys.tables  t
   JOIN sys.schemas s ON s.schema_id = t.schema_id
  WHERE t.is_ms_shipped = 0
    AND s.name NOT IN ('guarda', 'sys')
    AND NOT EXISTS (SELECT 1 FROM sys.triggers tr
                     WHERE tr.parent_id = t.object_id
-                      AND tr.name LIKE 'guarda[_]dml[_]%');
+                      AND tr.name LIKE 'guarda[_]dml[_]%'
+                      -- desativada continua no catálogo e não protege nada
+                      AND tr.is_disabled = 0);
+GO
+
+-- Política de tabela que não existe mais. Com ativo = 0, a próxima tabela com
+-- esse nome nasce desligada.
+CREATE OR ALTER VIEW guarda.politica_orfa
+AS
+SELECT p.esquema, p.tabela, p.ativo, p.limite_delete, p.limite_update, p.observacao
+  FROM guarda.politica p
+ WHERE OBJECT_ID(QUOTENAME(p.esquema) + N'.' + QUOTENAME(p.tabela), 'U') IS NULL;
 GO
 
 CREATE OR ALTER VIEW guarda.triggers_desativados

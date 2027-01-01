@@ -12,7 +12,7 @@
 SET NOCOUNT ON;
 GO
 
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+EXEC guarda.manutencao 1;
 GO
 
 IF OBJECT_ID('guarda_teste.item')      IS NOT NULL DROP TABLE guarda_teste.item;
@@ -22,7 +22,7 @@ IF OBJECT_ID('guarda_teste.resultado') IS NOT NULL DROP TABLE guarda_teste.resul
 IF SCHEMA_ID('guarda_teste') IS NULL EXEC('CREATE SCHEMA guarda_teste');
 GO
 
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+EXEC guarda.manutencao 0;
 GO
 
 CREATE TABLE guarda_teste.resultado (
@@ -84,7 +84,10 @@ GO
    --------------------------------------------------------------------- */
 CREATE TABLE guarda_teste.pedido (
     id     int NOT NULL PRIMARY KEY,
-    status varchar(20) NOT NULL CONSTRAINT pedido_status_padrao DEFAULT ('aberto')
+    status varchar(20) NOT NULL CONSTRAINT pedido_status_padrao DEFAULT ('aberto'),
+    -- sem DEFAULT de propósito: o SQL Server recusa por conta própria a
+    -- remoção de coluna com constraint, e o guard nem chegaria a ser testado
+    nota   varchar(40) NULL
 );
 
 CREATE TABLE guarda_teste.item (
@@ -145,7 +148,7 @@ EXEC guarda_teste.espera_bloqueio 'A8 OR no lugar de AND',
         WHERE id = 7 OR status = ''aberto''';
 
 EXEC guarda_teste.espera_bloqueio 'B4 DROP COLUMN',
-     N'ALTER TABLE guarda_teste.pedido DROP COLUMN status';
+     N'ALTER TABLE guarda_teste.pedido DROP COLUMN nota';
 
 EXEC guarda_teste.espera_bloqueio 'B1 DROP TABLE',
      N'DROP TABLE guarda_teste.item';
@@ -168,7 +171,7 @@ EXEC guarda_teste.espera_sucesso 'Liberacao destrava DELETE grande',
      N'DELETE FROM guarda_teste.item WHERE valor > 0';
 
 EXEC guarda_teste.espera_sucesso 'Liberacao destrava DROP COLUMN',
-     N'ALTER TABLE guarda_teste.pedido DROP COLUMN status';
+     N'ALTER TABLE guarda_teste.pedido DROP COLUMN nota';
 GO
 
 EXEC guarda.bloquear;
@@ -219,7 +222,7 @@ GO
 /* ---------------------------------------------------------------------
    Limpeza
    --------------------------------------------------------------------- */
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = 1;
+EXEC guarda.manutencao 1;
 GO
 DELETE FROM guarda.politica WHERE esquema = 'guarda_teste';
 DELETE FROM guarda.evento   WHERE esquema = 'guarda_teste';
@@ -231,5 +234,5 @@ DROP PROCEDURE guarda_teste.espera_bloqueio;
 DROP PROCEDURE guarda_teste.espera_sucesso;
 DROP SCHEMA guarda_teste;
 GO
-EXEC sys.sp_set_session_context @key = N'guarda_manutencao', @value = NULL;
+EXEC guarda.manutencao 0;
 GO

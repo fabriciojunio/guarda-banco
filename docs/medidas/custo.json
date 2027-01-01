@@ -1,0 +1,24 @@
+{
+  "postgresql": 17,
+  "sistema": "Windows",
+  "linhas": 100000,
+  "repeticoes": 7,
+  "unidade": "microssegundos por linha",
+  "cenarios": {
+    "apagar_em_massa": {
+      "sem_guarda": 0.23,
+      "com_guarda": 5.12,
+      "acrescimo": 4.89
+    },
+    "alterar_em_massa": {
+      "sem_guarda": 2.71,
+      "com_guarda": 6.79,
+      "acrescimo": 4.08
+    },
+    "alterar_uma_linha": {
+      "sem_guarda": 6.31,
+      "com_guarda": 40.19,
+      "acrescimo": 33.88
+    }
+  }
+}

@@ -9,8 +9,7 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- Papéis (MySQL 8.0). No MariaDB a sintaxe de CREATE ROLE é parecida,
--- mas confira antes.
+-- Papéis
 -- ---------------------------------------------------------------------
 CREATE ROLE IF NOT EXISTS app_leitura, app_escrita, guarda_admin;
 
@@ -18,10 +17,13 @@ CREATE ROLE IF NOT EXISTS app_leitura, app_escrita, guarda_admin;
 GRANT SELECT ON loja.* TO app_leitura;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loja.* TO app_escrita;
 
--- O guard precisa ser chamável e legível
-GRANT SELECT   ON guarda.*          TO app_leitura, app_escrita;
-GRANT EXECUTE  ON guarda.*          TO app_leitura, app_escrita;
-GRANT INSERT   ON guarda.evento     TO app_escrita;
+-- Só o que quem opera precisa chamar e ler. guarda.evento fica de fora:
+-- a trigger grava nela com a conta de quem a criou, então conceder INSERT
+-- serviria apenas para inventar linha na auditoria.
+GRANT SELECT  ON guarda.config       TO app_leitura, app_escrita;
+GRANT SELECT  ON guarda.politica     TO app_leitura, app_escrita;
+GRANT SELECT  ON guarda.como_liberar TO app_leitura, app_escrita;
+GRANT EXECUTE ON guarda.*            TO app_leitura, app_escrita;
 
 -- ---------------------------------------------------------------------
 -- Ponto mais importante deste arquivo
@@ -30,10 +32,11 @@ GRANT INSERT   ON guarda.evento     TO app_escrita;
 -- trigger nenhum. Nenhum GRANT de DROP para quem opera o dia a dia.
 --
 -- DROP e ALTER também cobrem DROP TABLE e ALTER TABLE DROP COLUMN, que
--- também não têm trigger. Não conceda.
+-- também não têm trigger. Não conceda. IF EXISTS (MySQL 8.0.30) porque o
+-- REVOKE falha quando não há o que tirar.
 -- ---------------------------------------------------------------------
-REVOKE DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_escrita;
-REVOKE DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_leitura;
+REVOKE IF EXISTS DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_escrita;
+REVOKE IF EXISTS DROP, ALTER, CREATE, REFERENCES, INDEX ON loja.* FROM app_leitura;
 
 -- ---------------------------------------------------------------------
 -- Contas nominais

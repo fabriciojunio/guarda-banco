@@ -16,12 +16,13 @@ GO
 
 CREATE OR ALTER TRIGGER guarda_ddl ON DATABASE
 FOR DROP_TABLE, DROP_SCHEMA, DROP_VIEW, DROP_INDEX, DROP_TRIGGER,
-    DROP_PROCEDURE, DROP_FUNCTION, ALTER_TABLE
+    DROP_PROCEDURE, DROP_FUNCTION, ALTER_TABLE,
+    ALTER_TRIGGER, ALTER_PROCEDURE, ALTER_FUNCTION, ALTER_VIEW, RENAME
 AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF TRY_CONVERT(int, SESSION_CONTEXT(N'guarda_manutencao')) = 1 RETURN;
+    IF guarda.em_manutencao() = 1 RETURN;
 
     DECLARE @dados xml = EVENTDATA();
     DECLARE @evento  varchar(60)   = @dados.value('(/EVENT_INSTANCE/EventType)[1]', 'varchar(60)');
@@ -34,11 +35,17 @@ BEGIN
     DECLARE @bloqueia  bit = CASE WHEN guarda.txt_config('proteger_ddl') = N'sim' THEN 1 ELSE 0 END;
     DECLARE @motivo_bloqueio nvarchar(400) = NULL;
 
+    /* Pela lista de ações do evento, não pelo texto: "ADD dropbox_column"
+       também tem DROP e COLUMN, nessa ordem. */
+    DECLARE @remove_coluna bit =
+        @dados.exist('/EVENT_INSTANCE/AlterTableActionList/Drop/Columns');
+
     /* 1. o próprio guarda nunca é removido por acidente */
     IF @esquema = N'guarda'
         SET @motivo_bloqueio = N'objeto do esquema guarda';
 
-    IF @evento = 'DROP_TRIGGER' AND @objeto LIKE 'guarda[_]dml[_]%'
+    IF @evento IN ('DROP_TRIGGER', 'ALTER_TRIGGER', 'RENAME')
+       AND (@objeto LIKE 'guarda[_]dml[_]%' OR @objeto LIKE 'guarda[_]ddl%')
         SET @motivo_bloqueio = N'trigger de proteção do guarda';
 
     IF @evento = 'ALTER_TABLE' AND @texto LIKE '%DISABLE%TRIGGER%'
@@ -51,7 +58,7 @@ BEGIN
                        'DROP_PROCEDURE', 'DROP_FUNCTION', 'DROP_TRIGGER')
             SET @motivo_bloqueio = N'DDL destrutivo sem liberacao';
 
-        IF @evento = 'ALTER_TABLE' AND @texto LIKE '%DROP%COLUMN%'
+        IF @remove_coluna = 1
             SET @motivo_bloqueio = N'remocao de coluna sem liberacao';
     END
 
@@ -73,7 +80,7 @@ BEGIN
     /* 3. passou: fica o rastro */
     DECLARE @res varchar(10) = CASE WHEN @liberado = 1 THEN 'liberado' ELSE 'permitido' END;
 
-    IF @evento <> 'ALTER_TABLE' OR @texto LIKE '%DROP%COLUMN%' OR @texto LIKE '%ALTER%COLUMN%'
+    IF @evento LIKE 'DROP[_]%' OR @remove_coluna = 1 OR @texto LIKE '%ALTER%COLUMN%'
         EXEC guarda.registrar @res, @evento, @esquema, @objeto, NULL, NULL, @texto;
 END
 GO
@@ -96,6 +103,18 @@ BEGIN
 
     IF @esquema = N'guarda' RETURN;
 
+    /* SELECT INTO também chega aqui como CREATE_TABLE, mas antes de copiar
+       as linhas. Criar a trigger nesse instante muda a tabela no meio da
+       cópia e o comando inteiro falha com o erro 539. Quem adota a tabela
+       nesse caso é o vigia, na próxima passada. */
+    IF @dados.value('(/EVENT_INSTANCE/TSQLCommand/CommandText)[1]', 'nvarchar(max)')
+       NOT LIKE N'%CREATE%TABLE%'
+    BEGIN
+        PRINT CONCAT('GUARDA: ', @esquema, '.', @objeto, ' veio de SELECT INTO e está sem ',
+                     'proteção. Rode EXEC guarda.instalar ou espere o vigia.');
+        RETURN;
+    END
+
     BEGIN TRY
         EXEC guarda.instalar @esquema, @objeto;
     END TRY
@@ -103,6 +122,33 @@ BEGIN
         PRINT CONCAT('GUARDA: não consegui proteger a tabela nova ',
                      @esquema, '.', @objeto, ' -> ', ERROR_MESSAGE());
     END CATCH
+END
+GO
+
+/* ---------------------------------------------------------------------
+   Quem vigia o vigia
+
+   Trigger de DDL não enxerga a própria remoção: quando o evento dispara,
+   ela já não existe. Esta aqui guarda a principal, e a principal guarda
+   esta. DISABLE TRIGGER não gera evento de DDL em nenhuma versão do SQL
+   Server, então contra ele sobram a permissão e o vigia externo.
+   --------------------------------------------------------------------- */
+CREATE OR ALTER TRIGGER guarda_ddl_reserva ON DATABASE
+FOR DROP_TRIGGER, ALTER_TRIGGER
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF guarda.em_manutencao() = 1 RETURN;
+
+    DECLARE @objeto sysname =
+        EVENTDATA().value('(/EVENT_INSTANCE/ObjectName)[1]', 'sysname');
+
+    IF @objeto <> N'guarda_ddl' RETURN;
+
+    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+    EXEC guarda.registrar 'bloqueado', 'DROP_TRIGGER', NULL, @objeto;
+    THROW 50004, N'GUARDA: a trigger guarda_ddl não sai assim. Use 99-desinstalar.sql.', 1;
 END
 GO
 

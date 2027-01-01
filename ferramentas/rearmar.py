@@ -30,9 +30,13 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "painel"))
+
+import contextlib
 
 import repositorio as repo  # noqa: E402
 
@@ -40,9 +44,16 @@ SISTEMAS = ("mysql", "information_schema", "performance_schema", "sys", "guarda"
 
 
 class Achado:
-    def __init__(self, tipo: str, alvo: str, detalhe: str) -> None:
+    """`partes` é (esquema, tabela) ou (tabela,), sem juntar com ponto.
+
+    Nome de tabela pode ter ponto, aspas e até um comando inteiro. Quem
+    corrige usa `partes`; `alvo` é só para gente ler.
+    """
+
+    def __init__(self, tipo: str, partes: str | tuple[str, ...], detalhe: str) -> None:
         self.tipo = tipo
-        self.alvo = alvo
+        self.partes = (partes,) if isinstance(partes, str) else partes
+        self.alvo = ".".join(self.partes)
         self.detalhe = detalhe
         self.corrigido = False
 
@@ -63,12 +74,35 @@ class VigiaPostgres:
     def conferir(self) -> list[Achado]:
         achados: list[Achado] = []
         with self.conexao.cursor() as cur:
-            cur.execute("select esquema, tabela from guarda.sem_protecao")
-            for esquema, tabela in cur.fetchall():
-                achados.append(Achado(
-                    "tabela sem trigger", f"{esquema}.{tabela}",
-                    "criada fora do alcance do event trigger, ou trigger removida",
-                ))
+            cur.execute("""
+                select s.esquema, s.tabela,
+                       exists (select 1
+                                 from pg_trigger t
+                                 join pg_class c     on c.oid = t.tgrelid
+                                 join pg_namespace n on n.oid = c.relnamespace
+                                 join pg_proc p      on p.oid = t.tgfoid
+                                where n.nspname = s.esquema
+                                  and c.relname = s.tabela
+                                  and p.pronamespace = 'guarda'::regnamespace)
+                  from guarda.sem_protecao s
+            """)
+            for esquema, tabela, tem_alguma in cur.fetchall():
+                if tem_alguma:
+                    achados.append(
+                        Achado(
+                            "proteção incompleta",
+                            (esquema, tabela),
+                            "alguma trigger do guard foi desligada ou removida",
+                        )
+                    )
+                else:
+                    achados.append(
+                        Achado(
+                            "tabela sem trigger",
+                            (esquema, tabela),
+                            "criada fora do alcance do event trigger, ou trigger removida",
+                        )
+                    )
 
             cur.execute("""
                 select evtname, evtenabled
@@ -78,45 +112,31 @@ class VigiaPostgres:
             presentes = {nome: estado for nome, estado in cur.fetchall()}
             for esperado in ("guarda_et_create", "guarda_et_drop", "guarda_et_alter"):
                 if esperado not in presentes:
-                    achados.append(Achado(
-                        "event trigger sumiu", esperado,
-                        "sem ele o banco para de adotar tabela nova e de barrar DDL",
-                    ))
+                    achados.append(
+                        Achado(
+                            "event trigger sumiu",
+                            esperado,
+                            "sem ele o banco para de adotar tabela nova e de barrar DDL",
+                        )
+                    )
                 elif presentes[esperado] == "D":
-                    achados.append(Achado(
-                        "event trigger desativado", esperado,
-                        "está instalado mas desabilitado",
-                    ))
-
-            cur.execute("""
-                select c.relname
-                  from pg_class c
-                  join pg_namespace n on n.oid = c.relnamespace
-                  join pg_trigger t on t.tgrelid = c.oid
-                 where t.tgname like 'guarda\\_%'
-                   and t.tgenabled = 'D'
-                   and not t.tgisinternal
-                 group by c.relname
-            """)
-            for (tabela,) in cur.fetchall():
-                achados.append(Achado(
-                    "trigger desativada", tabela,
-                    "ALTER TABLE ... DISABLE TRIGGER foi aplicado",
-                ))
+                    achados.append(
+                        Achado(
+                            "event trigger desativado",
+                            esperado,
+                            "está instalado mas desabilitado",
+                        )
+                    )
         return achados
 
     def corrigir(self, achados: list[Achado]) -> None:
         with self.conexao.cursor() as cur:
             cur.execute("select guarda.manutencao()")
             for achado in achados:
-                if achado.tipo == "tabela sem trigger":
-                    esquema, tabela = achado.alvo.split(".", 1)
-                    cur.execute("select guarda.instalar(%s, %s)", (esquema, tabela))
-                    achado.corrigido = True
-                elif achado.tipo == "trigger desativada":
-                    cur.execute(
-                        f'alter table "{achado.alvo}" enable trigger user'
-                    )
+                # Reinstala em vez de ENABLE TRIGGER USER, que religaria também
+                # trigger da aplicação que alguém desligou de propósito.
+                if achado.tipo in ("tabela sem trigger", "proteção incompleta"):
+                    cur.execute("select guarda.instalar(%s, %s)", achado.partes)
                     achado.corrigido = True
         self.conexao.commit()
 
@@ -143,6 +163,11 @@ class VigiaPostgres:
 # ---------------------------------------------------------------------------
 # MySQL: o caso que realmente precisa disso
 # ---------------------------------------------------------------------------
+def _crase(nome: str) -> str:
+    """Identificador do MySQL. O % dobra porque o PyMySQL formata com ele."""
+    return "`" + nome.replace("`", "``").replace("%", "%%") + "`"
+
+
 class VigiaMySQL:
     engine = "mysql"
 
@@ -155,48 +180,60 @@ class VigiaMySQL:
             cur.execute("select esquema, tabela from guarda.sem_protecao")
             for esquema, tabela in cur.fetchall():
                 if len(tabela) + 11 > 64:
-                    achados.append(Achado(
-                        "nome longo demais", f"{esquema}.{tabela}",
-                        "o nome da trigger passaria de 64 caracteres, precisa de apelido manual",
-                    ))
+                    achados.append(
+                        Achado(
+                            "nome longo demais",
+                            (esquema, tabela),
+                            "o nome da trigger passaria de 64 caracteres, precisa de apelido manual",
+                        )
+                    )
                 else:
-                    achados.append(Achado(
-                        "tabela sem trigger", f"{esquema}.{tabela}",
-                        "MySQL não adota tabela nova sozinho, por isso este watchdog existe",
-                    ))
+                    achados.append(
+                        Achado(
+                            "tabela sem trigger",
+                            (esquema, tabela),
+                            "MySQL não adota tabela nova sozinho, por isso este watchdog existe",
+                        )
+                    )
 
             cur.execute("select @@GLOBAL.sql_safe_updates")
             if int(cur.fetchone()[0]) != 1:
-                achados.append(Achado(
-                    "sql_safe_updates desligado", "servidor",
-                    "a defesa nativa contra DELETE sem WHERE está fora do ar",
-                ))
+                achados.append(
+                    Achado(
+                        "sql_safe_updates desligado",
+                        "servidor",
+                        "a defesa nativa contra DELETE sem WHERE está fora do ar",
+                    )
+                )
 
             cur.execute("select @@GLOBAL.performance_schema")
             if int(cur.fetchone()[0]) != 1:
-                achados.append(Achado(
-                    "performance_schema desligado", "servidor",
-                    "sem ele o contador de linhas não funciona, e isso o watchdog "
-                    "não conserta: exige reinício do MySQL",
-                ))
+                achados.append(
+                    Achado(
+                        "performance_schema desligado",
+                        "servidor",
+                        "sem ele o contador de linhas não funciona, e isso o watchdog "
+                        "não conserta: exige reinício do MySQL",
+                    )
+                )
         return achados
 
     def corrigir(self, achados: list[Achado]) -> None:
         with self.conexao.cursor() as cur:
             for achado in achados:
                 if achado.tipo == "tabela sem trigger":
-                    esquema, tabela = achado.alvo.split(".", 1)
+                    esquema, tabela = achado.partes
+                    alvo = f"{_crase(esquema)}.{_crase(tabela)}"
                     for prefixo, evento in (("del", "DELETE"), ("upd", "UPDATE")):
+                        trigger = f"{_crase(esquema)}.{_crase(f'guarda_{prefixo}_{tabela}')}"
                         # CREATE TRIGGER não pode ir por prepared statement no
-                        # MySQL, mas mandar o texto direto pelo cliente funciona
+                        # MySQL, mas mandar o texto direto pelo cliente funciona.
+                        # Os parâmetros são escapados pelo driver, no cliente.
+                        cur.execute(f"DROP TRIGGER IF EXISTS {trigger}", ())
                         cur.execute(
-                            f"DROP TRIGGER IF EXISTS `{esquema}`.`guarda_{prefixo}_{tabela}`"
-                        )
-                        cur.execute(
-                            f"CREATE TRIGGER `{esquema}`.`guarda_{prefixo}_{tabela}` "
-                            f"BEFORE {evento} ON `{esquema}`.`{tabela}` "
-                            f"FOR EACH ROW CALL guarda.checar("
-                            f"'{esquema}', '{tabela}', '{evento}')"
+                            f"CREATE TRIGGER {trigger} BEFORE {evento} ON {alvo} "
+                            "FOR EACH ROW CALL guarda.checar(%s, %s, %s)",
+                            (esquema, tabela, evento),
                         )
                     achado.corrigido = True
 
@@ -237,12 +274,30 @@ class VigiaSQLServer:
     def conferir(self) -> list[Achado]:
         achados: list[Achado] = []
         with self.conexao.cursor() as cur:
-            cur.execute("select esquema, tabela from guarda.sem_protecao")
-            for esquema, tabela in cur.fetchall():
-                achados.append(Achado(
-                    "tabela sem trigger", f"{esquema}.{tabela}",
-                    "criada fora do alcance do DDL trigger, ou trigger removida",
-                ))
+            cur.execute("""
+                select s.esquema, s.tabela,
+                       case when d.tabela is null then 0 else 1 end
+                  from guarda.sem_protecao s
+                  left join guarda.triggers_desativados d
+                         on d.esquema = s.esquema and d.tabela = s.tabela
+            """)
+            for esquema, tabela, desativada in cur.fetchall():
+                if desativada:
+                    achados.append(
+                        Achado(
+                            "trigger desativada",
+                            (esquema, tabela),
+                            "DISABLE TRIGGER foi aplicado",
+                        )
+                    )
+                else:
+                    achados.append(
+                        Achado(
+                            "tabela sem trigger",
+                            (esquema, tabela),
+                            "criada fora do alcance do DDL trigger, ou trigger removida",
+                        )
+                    )
 
             cur.execute("""
                 select name, is_disabled from sys.triggers
@@ -250,32 +305,29 @@ class VigiaSQLServer:
             """)
             presentes = {nome: bool(desab) for nome, desab in cur.fetchall()}
             if not presentes:
-                achados.append(Achado(
-                    "DDL trigger sumiu", "guarda_ddl",
-                    "sem ele o banco para de adotar tabela nova e de barrar DROP",
-                ))
+                achados.append(
+                    Achado(
+                        "DDL trigger sumiu",
+                        "guarda_ddl",
+                        "sem ele o banco para de adotar tabela nova e de barrar DROP",
+                    )
+                )
             for nome, desabilitado in presentes.items():
                 if desabilitado:
-                    achados.append(Achado("DDL trigger desativado", nome,
-                                          "está instalado mas desabilitado"))
-
-            cur.execute("""
-                select t.name from sys.triggers t
-                 where t.name like 'guarda[_]dml[_]%' and t.is_disabled = 1
-            """)
-            for (nome,) in cur.fetchall():
-                achados.append(Achado("trigger desativada", nome, "DISABLE TRIGGER foi aplicado"))
+                    achados.append(
+                        Achado("DDL trigger desativado", nome, "está instalado mas desabilitado")
+                    )
         return achados
 
     def corrigir(self, achados: list[Achado]) -> None:
         with self.conexao.cursor() as cur:
             for achado in achados:
-                if achado.tipo == "tabela sem trigger":
-                    esquema, tabela = achado.alvo.split(".", 1)
-                    cur.execute("EXEC guarda.instalar ?, ?", (esquema, tabela))
+                if achado.tipo in ("tabela sem trigger", "trigger desativada"):
+                    cur.execute("EXEC guarda.instalar ?, ?", achado.partes)
                     achado.corrigido = True
-                elif achado.tipo in ("DDL trigger desativado", "trigger desativada"):
-                    cur.execute(f"ENABLE TRIGGER [{achado.alvo}] ON DATABASE")
+                elif achado.tipo == "DDL trigger desativado":
+                    nome = achado.alvo.replace("]", "]]")
+                    cur.execute(f"ENABLE TRIGGER [{nome}] ON DATABASE")
                     achado.corrigido = True
         self.conexao.commit()
 
@@ -299,13 +351,16 @@ class VigiaSQLServer:
         self.conexao.commit()
 
 
-VIGIAS = {
-    "postgresql": (VigiaPostgres, repo.RepositorioPostgres),
-    "postgres": (VigiaPostgres, repo.RepositorioPostgres),
-    "mysql": (VigiaMySQL, repo.RepositorioMySQL),
-    "mariadb": (VigiaMySQL, repo.RepositorioMySQL),
-    "sqlserver": (VigiaSQLServer, repo.RepositorioSQLServer),
-    "mssql": (VigiaSQLServer, repo.RepositorioSQLServer),
+POSTGRES = (VigiaPostgres, repo.RepositorioPostgres.conectar)
+MYSQL = (VigiaMySQL, repo.RepositorioMySQL.conectar)
+SQLSERVER = (VigiaSQLServer, repo.RepositorioSQLServer.conectar)
+
+VIGIAS: dict[str, tuple[Callable[..., Any], Callable[[str], repo.RepositorioSQL]]] = {
+    "postgresql": POSTGRES,
+    "postgres": POSTGRES,
+    "mysql": MYSQL,
+    "sqlserver": SQLSERVER,
+    "mssql": SQLSERVER,
 }
 
 
@@ -313,8 +368,8 @@ def criar_vigia(engine: str, dsn: str):
     engine = (engine or "").lower()
     if engine not in VIGIAS:
         raise repo.ErroDeUso(f"Engine desconhecida: {engine}")
-    classe_vigia, classe_repo = VIGIAS[engine]
-    repositorio = classe_repo.conectar(dsn)
+    classe_vigia, conectar = VIGIAS[engine]
+    repositorio = conectar(dsn)
     return classe_vigia(repositorio.conexao), repositorio
 
 
@@ -325,18 +380,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--engine", required=True, help="postgresql, mysql ou sqlserver")
     ap.add_argument("--dsn", default=None, help="string de conexão, ou use GUARDA_DSN")
-    ap.add_argument("--conferir", action="store_true",
-                    help="apenas relata, não altera nada")
-    ap.add_argument("--silencioso", action="store_true",
-                    help="não escreve nada quando está tudo certo")
+    ap.add_argument("--conferir", action="store_true", help="apenas relata, não altera nada")
+    ap.add_argument(
+        "--silencioso", action="store_true", help="não escreve nada quando está tudo certo"
+    )
     args = ap.parse_args(argv)
 
     for fluxo in (sys.stdout, sys.stderr):
         if hasattr(fluxo, "reconfigure"):
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 fluxo.reconfigure(encoding="utf-8")
-            except (ValueError, OSError):
-                pass
 
     dsn = args.dsn or os.environ.get("GUARDA_DSN", "")
     if not dsn:

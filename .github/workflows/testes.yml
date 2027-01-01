@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   postgresql:
     name: PostgreSQL ${{ matrix.postgres }}
@@ -14,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ["14", "16", "18"]
+        postgres: ["13", "14", "15", "16", "17", "18"]
 
     services:
       postgres:
@@ -38,18 +45,22 @@ jobs:
       PGDATABASE: lojateste
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # o teste de atualização instala a versão 1 a partir do histórico
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: instalar o driver
-        run: python -m pip install --quiet "psycopg[binary]"
+        run: pip install --quiet --require-hashes -r requisitos/dev.txt
 
       - name: instalar o guarda
         run: |
-          for etapa in 01-base 02-guardas-dml 03-guardas-ddl 04-instalador; do
+          for etapa in 01-base 02-guardas-dml 03-guardas-ddl 04-instalador 06-analise; do
             echo "::group::$etapa"
             psql -v ON_ERROR_STOP=1 -q -f "postgresql/$etapa.sql"
             echo "::endgroup::"
@@ -65,22 +76,13 @@ jobs:
           fi
           grep -E "^ *[0-9]+ \| *[0-9]+$" resultado.txt || true
 
-      - name: testes de unidade do linter
-        working-directory: lint
-        run: python -m unittest test_guarda_lint -v
+      - name: ataques e regras contra o banco
+        env:
+          GUARDA_DSN: "host=127.0.0.1 port=5432 dbname=postgres user=postgres password=postgres"
+        run: python -m pytest testes
 
       - name: linter sobre o próprio SQL do projeto
         run: python lint/guarda_lint.py --so-erros postgresql sqlserver mysql
-
-      - name: testes do painel
-        working-directory: painel
-        run: python -m unittest test_painel -v
-
-      - name: teste de integração do painel e do watchdog
-        working-directory: painel
-        env:
-          GUARDA_DSN: "host=127.0.0.1 port=5432 dbname=lojateste user=postgres password=postgres"
-        run: python -m unittest test_integracao -v
 
       - name: watchdog não acusa nada num banco íntegro
         env:
@@ -92,9 +94,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -153,7 +157,7 @@ jobs:
       - name: watchdog adota tabela criada depois da instalação
         run: |
           set -e
-          python -m pip install --quiet PyMySQL
+          pip install --quiet --require-hashes -r requisitos/dev.txt
 
           M="docker exec -i guardamysql mysql -uroot -proot"
           $M -e "CREATE DATABASE IF NOT EXISTS loja;
@@ -207,3 +211,80 @@ jobs:
           docker exec -i guardamysql mysql -uroot -proot -e \
             "SELECT comando, justificativa, aplicacao FROM guarda.evento
               WHERE aplicacao = 'guarda-rearmar' ORDER BY id DESC LIMIT 3;"
+
+      - name: ataques contra o banco
+        env:
+          GUARDA_MYSQL_DSN: "host=127.0.0.1 port=3306 user=root password=root dbname=guarda"
+        run: |
+          pip install --quiet --require-hashes -r requisitos/dev.txt
+          python -m pytest testes/mysql
+
+  sqlserver:
+    name: SQL Server 2022
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      # senha de um servidor que nasce e morre dentro deste trabalho
+      SENHA: Guarda-teste-2022
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: subir o SQL Server
+        run: |
+          docker run -d --name guardasql -p 1433:1433 \
+            -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e "MSSQL_SA_PASSWORD=$SENHA" \
+            -v "$PWD/sqlserver:/guarda:ro" \
+            mcr.microsoft.com/mssql/server:2022-latest
+          # -b devolve erro ao shell, -I liga QUOTED_IDENTIFIER, -C aceita o
+          # certificado que o contêiner assinou para si mesmo
+          cat > sql.sh <<'FIM'
+          docker exec guardasql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SENHA" -C -b -I "$@"
+          FIM
+          for tentativa in $(seq 1 60); do
+            if bash sql.sh -Q "select 1" > /dev/null 2>&1; then
+              echo "servidor pronto na tentativa $tentativa"
+              bash sql.sh -Q "create database loja"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs guardasql | tail -30
+          exit 1
+
+      - name: instalar o guarda
+        run: |
+          for etapa in 01-base 02-instalador 03-guardas-ddl 04-permissoes; do
+            echo "::group::$etapa"
+            bash sql.sh -d loja -f 65001 -i "/guarda/$etapa.sql"
+            echo "::endgroup::"
+          done
+
+      - name: teste de aceitação no banco
+        run: |
+          set -o pipefail
+          bash sql.sh -d loja -f 65001 -W -i /guarda/90-teste-aceitacao.sql | tee resultado.txt
+          if grep -q "FALHOU" resultado.txt; then
+            echo "::error::o teste de aceitação reprovou"
+            exit 1
+          fi
+          grep -A2 "^ok falhas" resultado.txt
+
+      - name: driver ODBC
+        run: |
+          # o runner já traz o repositório da Microsoft configurado
+          odbcinst -q -d 2>/dev/null | grep "ODBC Driver 18" \
+            || sudo ACCEPT_EULA=Y apt-get install -y -qq msodbcsql18 unixodbc
+
+      - name: ataques contra o banco
+        run: |
+          pip install --quiet --require-hashes -r requisitos/dev.txt
+          export GUARDA_SQLSERVER_DSN="Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1;Database=loja;UID=sa;PWD=$SENHA;TrustServerCertificate=yes"
+          python -m pytest testes/sqlserver

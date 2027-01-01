@@ -43,6 +43,15 @@ de cada engine terminam com as consultas que mostram essa lista.
   Em ETL que apaga milhões de linhas por noite, não é. Nesses casos:
   `guarda.liberar()` no início do job, ou `guarda.politica.ativo = false`
   na tabela de carga, com a observação preenchida.
+- **Comando pequeno repetido.** Um laço que apaga 100 linhas por vez nunca
+  passa do limite do comando. Por isso existe também o limite por transação
+  (`limite_transacao_padrao`, 5.000 linhas). Com autocommit cada comando é uma
+  transação, e esse segundo limite não vê a soma.
+- **Dois comandos em sessões diferentes não se somam.** O limite mede o
+  estrago de um comando, não o de um time.
+- **A política segue o nome da tabela.** Tabela removida ou renomeada deixa a
+  regra para trás, e a próxima com aquele nome herda. `guarda.politica_orfa`
+  lista os casos.
 - Comando dentro de função ou procedure conta como comando aninhado. O
   contador soma o nível todo, o que é o comportamento desejado para
   cascata, mas significa que uma procedure que apaga 200 linhas em 10
@@ -60,14 +69,26 @@ de cada engine terminam com as consultas que mostram essa lista.
   porque `TRUNCATE` exige `ALTER` na tabela.
 - `BULK INSERT` e `bcp` não disparam triggers por padrão. Isso afeta
   inserção, não exclusão, então está fora do escopo, mas é bom saber.
+- **`DISABLE TRIGGER` avulso não gera evento de DDL.** O guard barra
+  `ALTER TABLE ... DISABLE TRIGGER`, mas a outra forma do comando passa calada.
+  Quem defende é a permissão (`DENY ALTER`) e o watchdog, que religa.
+- **`SELECT INTO` cria a tabela sem proteção.** O servidor não deixa criar
+  trigger no meio desse comando (erro 539). O watchdog adota na próxima passada.
 - A janela de liberação é por tempo (60 segundos por padrão) e não por
   transação, porque `SESSION_CONTEXT` vale para a conexão inteira. Uma
   liberação esquecida deixa de valer sozinha.
 
-## MySQL e MariaDB
+## MySQL
 
 Aqui as limitações são maiores, e é honesto dizer isso antes de instalar.
 
+- **A liberação pode ser forjada.** Ela mora numa variável de sessão
+  (`@guarda_*`), e o MySQL deixa qualquer um escrever nela. Quem conhece o
+  projeto por dentro consegue se liberar sem deixar justificativa. Nos outros
+  dois bancos a liberação é assinada com um segredo que o usuário não lê. No
+  MySQL o guard é contra acidente, e só.
+- **MariaDB não é suportado.** Os scripts usam recursos do MySQL 8.0.30 e nunca
+  foram executados nele.
 - **`guarda.liberar()` não passa por cima do `sql_safe_updates`.** São duas
   defesas em série, e a nativa vem primeiro. Depois de liberar, um
   `DELETE FROM tabela` sem `WHERE` continua recusado pelo servidor com o
@@ -88,8 +109,7 @@ Aqui as limitações são maiores, e é honesto dizer isso antes de instalar.
 - **Bloqueio não fica registrado em `guarda.evento`.** O `SIGNAL` desfaz
   o statement, e com ele o `INSERT` da auditoria. O MySQL não tem
   transação autônoma. Para ter o rastro de quem tentou, use plugin de
-  auditoria: `audit_log` (MySQL Enterprise), `server_audit` (MariaDB) ou
-  `audit_log_filter` (Percona). A tabela `guarda.evento` guarda o que
+  auditoria: `audit_log` (MySQL Enterprise) ou `audit_log_filter` (Percona). A tabela `guarda.evento` guarda o que
   passou, que ainda é útil para LGPD.
 - **O contador depende do `performance_schema`.** Sem trigger de
   statement, a única forma de saber onde um comando termina é o
