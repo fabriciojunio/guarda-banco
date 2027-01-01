@@ -31,6 +31,9 @@ comment on role app_leitura is 'Somente SELECT. É este o papel do dia a dia.';
 comment on role app_escrita is 'SELECT, INSERT, UPDATE, DELETE. Sem TRUNCATE, sem DDL.';
 comment on role dono_dados is 'Dono das tabelas. Ninguém faz login com ele.';
 
+-- só o administrador lê a auditoria inteira
+grant select on guarda.evento, guarda.painel_30d to guarda_admin;
+
 -- ---------------------------------------------------------------------
 -- Ponto mais importante deste arquivo
 --
@@ -102,11 +105,14 @@ revoke create on schema :"esquema" from public;
 -- session_replication_role = replica desliga trigger de usuário e passa
 -- por cima de todo o guard. É privilégio de superusuário. No PostgreSQL 15+
 -- confirme que ninguém ganhou isso por GRANT:
-select r.rolname, p.parameter_name
+select current_setting('server_version_num')::int >= 150000 as tem_acl_de_parametro \gset
+\if :tem_acl_de_parametro
+select r.rolname, p.parname
   from pg_catalog.pg_parameter_acl p
  cross join lateral aclexplode(p.paracl) a
   join pg_roles r on r.oid = a.grantee
- where p.parameter_name in ('session_replication_role', 'log_min_messages');
+ where p.parname in ('session_replication_role', 'log_min_messages');
+\endif
 
 -- Superusuários passam por cima de tudo neste sistema. A lista precisa
 -- ser curta e conhecida:
