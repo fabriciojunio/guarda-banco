@@ -18,10 +18,13 @@ CREATE ROLE IF NOT EXISTS app_leitura, app_escrita, guarda_admin;
 GRANT SELECT ON loja.* TO app_leitura;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loja.* TO app_escrita;
 
--- O guard precisa ser chamável e legível
-GRANT SELECT   ON guarda.*          TO app_leitura, app_escrita;
-GRANT EXECUTE  ON guarda.*          TO app_leitura, app_escrita;
-GRANT INSERT   ON guarda.evento     TO app_escrita;
+-- Só o que quem opera precisa chamar e ler. guarda.evento fica de fora:
+-- a trigger grava nela com a conta de quem a criou, então conceder INSERT
+-- serviria apenas para inventar linha na auditoria.
+GRANT SELECT  ON guarda.config       TO app_leitura, app_escrita;
+GRANT SELECT  ON guarda.politica     TO app_leitura, app_escrita;
+GRANT SELECT  ON guarda.como_liberar TO app_leitura, app_escrita;
+GRANT EXECUTE ON guarda.*            TO app_leitura, app_escrita;
 
 -- ---------------------------------------------------------------------
 -- Ponto mais importante deste arquivo
