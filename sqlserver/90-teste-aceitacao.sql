@@ -84,7 +84,10 @@ GO
    --------------------------------------------------------------------- */
 CREATE TABLE guarda_teste.pedido (
     id     int NOT NULL PRIMARY KEY,
-    status varchar(20) NOT NULL CONSTRAINT pedido_status_padrao DEFAULT ('aberto')
+    status varchar(20) NOT NULL CONSTRAINT pedido_status_padrao DEFAULT ('aberto'),
+    -- sem DEFAULT de propósito: o SQL Server recusa por conta própria a
+    -- remoção de coluna com constraint, e o guard nem chegaria a ser testado
+    nota   varchar(40) NULL
 );
 
 CREATE TABLE guarda_teste.item (
@@ -145,7 +148,7 @@ EXEC guarda_teste.espera_bloqueio 'A8 OR no lugar de AND',
         WHERE id = 7 OR status = ''aberto''';
 
 EXEC guarda_teste.espera_bloqueio 'B4 DROP COLUMN',
-     N'ALTER TABLE guarda_teste.pedido DROP COLUMN status';
+     N'ALTER TABLE guarda_teste.pedido DROP COLUMN nota';
 
 EXEC guarda_teste.espera_bloqueio 'B1 DROP TABLE',
      N'DROP TABLE guarda_teste.item';
@@ -168,7 +171,7 @@ EXEC guarda_teste.espera_sucesso 'Liberacao destrava DELETE grande',
      N'DELETE FROM guarda_teste.item WHERE valor > 0';
 
 EXEC guarda_teste.espera_sucesso 'Liberacao destrava DROP COLUMN',
-     N'ALTER TABLE guarda_teste.pedido DROP COLUMN status';
+     N'ALTER TABLE guarda_teste.pedido DROP COLUMN nota';
 GO
 
 EXEC guarda.bloquear;
