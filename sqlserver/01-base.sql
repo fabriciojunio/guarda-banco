@@ -294,6 +294,12 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    -- o módulo roda como dono, e USER_NAME() aqui diria sempre "dbo"
+    DECLARE @usuario_efetivo nvarchar(200);
+    EXECUTE AS CALLER;
+    SET @usuario_efetivo = USER_NAME();
+    REVERT;
+
     INSERT INTO guarda.evento (
         resultado, comando, esquema, tabela, linhas, limite, justificativa,
         ambiente, usuario, usuario_efetivo, aplicacao, host_cliente, sessao, comando_texto
@@ -301,7 +307,7 @@ BEGIN
     VALUES (
         @resultado, @comando, @esquema, @tabela, @linhas, @limite, guarda.motivo(),
         guarda.txt_config('ambiente'),
-        ORIGINAL_LOGIN(), USER_NAME(), APP_NAME(),
+        ORIGINAL_LOGIN(), @usuario_efetivo, APP_NAME(),
         CONVERT(nvarchar(100), CONNECTIONPROPERTY('client_net_address')),
         @@SPID, @comando_texto
     );
