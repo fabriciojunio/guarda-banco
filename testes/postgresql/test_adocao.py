@@ -45,3 +45,39 @@ def test_particao_nova_nasce_protegida(comum: Connection) -> None:
 def test_tabela_temporaria_fica_de_fora(comum: Connection) -> None:
     comum.execute("create temp table rascunho as select g from generate_series(1, 1000) g")
     comum.execute("delete from rascunho")
+
+
+def orfas(conexao: Connection) -> list[tuple[str, bool]]:
+    return conexao.execute("select tabela, ativo from guarda.politica_orfa").fetchall()
+
+
+def test_politica_de_tabela_removida_aparece_como_orfa(dba: Connection) -> None:
+    dba.execute("create table app.carga (id int)")
+    dba.execute(
+        "insert into guarda.politica (esquema, tabela, ativo) values ('app', 'carga', false)"
+    )
+    assert orfas(dba) == []
+    with dba.transaction():
+        dba.execute("select guarda.manutencao()")
+        dba.execute("drop table app.carga")
+    assert orfas(dba) == [("carga", False)]
+
+
+def test_tabela_nova_herda_a_politica_orfa(dba: Connection) -> None:
+    """É o motivo de a view existir: o nome volta e a regra antiga vale."""
+    dba.execute(
+        "insert into guarda.politica (esquema, tabela, ativo) values ('app', 'carga', false)"
+    )
+    assert orfas(dba) == [("carga", False)]
+    dba.execute("create table app.carga as select g as id from generate_series(1, 1000) g")
+    assert orfas(dba) == []
+    assert dba.execute("delete from app.carga").rowcount == 1000
+
+
+def test_renomear_deixa_a_politica_para_tras(dba: Connection) -> None:
+    dba.execute("create table app.antiga (id int)")
+    dba.execute(
+        "insert into guarda.politica (esquema, tabela, limite_delete) values ('app', 'antiga', 9)"
+    )
+    dba.execute("alter table app.antiga rename to atual")
+    assert orfas(dba) == [("antiga", True)]

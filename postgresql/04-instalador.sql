@@ -232,6 +232,23 @@ select n.nspname  as esquema,
 comment on view guarda.sem_protecao is
     'Tabelas sem o guard, ou com ele desativado. Deve ficar vazia.';
 
+-- A política é ligada pelo nome. Se a tabela é removida ou renomeada, a linha
+-- fica para trás, e a próxima tabela com aquele nome herda a regra antiga.
+create or replace view guarda.politica_orfa as
+select p.esquema, p.tabela, p.ativo, p.limite_delete, p.limite_update, p.observacao
+  from guarda.politica p
+ where not exists (
+           select 1
+             from pg_class c
+             join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = p.esquema
+              and c.relname = p.tabela
+              and c.relkind in ('r', 'p'))
+ order by p.ativo, p.esquema, p.tabela;
+
+comment on view guarda.politica_orfa is
+    'Política de tabela que não existe mais. Com ativo = false, a próxima tabela com esse nome nasce desligada.';
+
 -- ---------------------------------------------------------------------
 -- Relatórios operacionais
 -- ---------------------------------------------------------------------
@@ -265,7 +282,7 @@ select pid,
 comment on view guarda.transacoes_presas is
     'Transação aberta e esquecida segurando lock. Causa comum de "o sistema travou".';
 
-grant select on guarda.sem_protecao, guarda.transacoes_presas to public;
+grant select on guarda.sem_protecao, guarda.politica_orfa, guarda.transacoes_presas to public;
 revoke select on guarda.painel_30d from public;
 
 -- Instalar e desinstalar são SECURITY DEFINER e ligam o modo manutenção.
