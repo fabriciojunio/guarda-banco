@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Painel do guarda-banco</title>
-<style>
+<style nonce="{{NONCE}}">
   :root {
     --fundo: #0f1216;
     --fundo-2: #161b22;
@@ -107,7 +107,8 @@
   }
   tbody tr:last-child td { border-bottom: 0; }
   tbody tr:hover { background: var(--fundo-3); }
-  td.numero { font-family: var(--mono); text-align: right; }
+  .numero { text-align: right; }
+  td.numero { font-family: var(--mono); }
   td.motivo { white-space: normal; color: var(--texto-fraco); font-size: 13px; max-width: 320px; }
 
   .pilula {
@@ -205,9 +206,9 @@
           <tr>
             <th>Tabela</th>
             <th>Situação</th>
-            <th style="text-align:right">Linhas</th>
-            <th style="text-align:right">Limite DELETE</th>
-            <th style="text-align:right">Limite UPDATE</th>
+            <th class="numero">Linhas</th>
+            <th class="numero">Limite DELETE</th>
+            <th class="numero">Limite UPDATE</th>
             <th>Observação</th>
             <th></th>
           </tr>
@@ -229,7 +230,7 @@
             <th>Resultado</th>
             <th>Comando</th>
             <th>Tabela</th>
-            <th style="text-align:right">Linhas</th>
+            <th class="numero">Linhas</th>
             <th>Quem</th>
             <th>Justificativa</th>
           </tr>
@@ -285,7 +286,7 @@
   </form>
 </dialog>
 
-<script>
+<script nonce="{{NONCE}}">
 "use strict";
 
 const TOKEN = "{{TOKEN}}";

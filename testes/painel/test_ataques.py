@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 MOTIVO = "motivo suficientemente longo"
@@ -75,6 +77,29 @@ def test_corpo_gigante_e_recusado_sem_ser_lido(painel):
 def test_token_com_acento_e_recusado_sem_derrubar_o_pedido(painel):
     resposta = painel.pedir("POST", "/api/tabela", alvo(ativo=False), X_Guarda_Token="ção")
     assert resposta.status == 403
+
+
+def test_script_injetado_na_pagina_nao_roda(painel):
+    """A CSP aceita só o bloco de script que leva o nonce daquela resposta."""
+    primeira, segunda = (painel.pedir("GET", "/") for _ in range(2))
+    politica = primeira.cabecalhos["content-security-policy"]
+    assert "unsafe-inline" not in politica
+    nonce = re.search(r"script-src 'nonce-([^']+)'", politica)[1]
+    assert re.findall(r"<script[^>]*>", primeira.corpo) == [f'<script nonce="{nonce}">']
+    assert nonce not in segunda.cabecalhos["content-security-policy"]
+
+
+def test_estilo_solto_na_pagina_nao_existe(painel):
+    """Com nonce, atributo style="" é ignorado pelo navegador sem aviso."""
+    assert not re.search(r"<[^>]+\sstyle=", painel.pedir("GET", "/").corpo)
+
+
+def test_pagina_nao_pode_ser_embutida_nem_guardada(painel):
+    cabecalhos = painel.pedir("GET", "/").cabecalhos
+    assert "frame-ancestors 'none'" in cabecalhos["content-security-policy"]
+    assert cabecalhos["x-frame-options"] == "DENY"
+    assert cabecalhos["cache-control"] == "no-store"
+    assert cabecalhos["cross-origin-resource-policy"] == "same-origin"
 
 
 def test_nome_de_tabela_com_html_sai_como_dado(painel):

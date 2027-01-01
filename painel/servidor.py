@@ -61,16 +61,19 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     # -- utilidades -------------------------------------------------------
-    def _responder(self, status: int, corpo: bytes, tipo: str) -> None:
+    def _responder(self, status: int, corpo: bytes, tipo: str, politica: str = "") -> None:
         self.send_response(status)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(corpo)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-            "connect-src 'self'; form-action 'none'; base-uri 'none'",
+            "default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+            + politica,
         )
         self.end_headers()
         if self.command != "HEAD":
@@ -175,9 +178,15 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- implementação ----------------------------------------------------
     def _pagina(self) -> None:
+        nonce = secrets.token_urlsafe(16)
         html = (PASTA / "index.html").read_text(encoding="utf-8")
-        html = html.replace("{{TOKEN}}", self.estado.token)
-        self._responder(200, html.encode("utf-8"), "text/html; charset=utf-8")
+        html = html.replace("{{TOKEN}}", self.estado.token).replace("{{NONCE}}", nonce)
+        self._responder(
+            200,
+            html.encode("utf-8"),
+            "text/html; charset=utf-8",
+            politica=f"; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'",
+        )
 
     def _api_estado(self) -> None:
         tabelas = self.estado.repositorio.tabelas()
