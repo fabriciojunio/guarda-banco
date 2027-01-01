@@ -12,6 +12,9 @@ try:
     import pyodbc
 except ImportError:  # sem o driver, a pasta inteira fica de fora
     collect_ignore_glob = ["test_*.py"]
+else:
+    # uma sessão com EXECUTE AS devolvida ao pool contaminaria a seguinte
+    pyodbc.pooling = False
 
 USUARIO = "operador_teste"
 
