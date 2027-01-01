@@ -1,6 +1,6 @@
 -- =====================================================================
 -- Guarda: trilhos de segurança contra DML destrutivo acidental
--- MySQL 8.0 / MariaDB 10.5+: etapa 1 de 4
+-- MySQL 8.0.30 ou superior: etapa 1 de 4
 --
 -- Execute com um usuário que tenha SUPER (ou SYSTEM_VARIABLES_ADMIN),
 -- CREATE ROUTINE, TRIGGER e SELECT em performance_schema.

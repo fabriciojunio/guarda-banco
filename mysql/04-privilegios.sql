@@ -9,8 +9,7 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- Papéis (MySQL 8.0). No MariaDB a sintaxe de CREATE ROLE é parecida,
--- mas confira antes.
+-- Papéis
 -- ---------------------------------------------------------------------
 CREATE ROLE IF NOT EXISTS app_leitura, app_escrita, guarda_admin;
 

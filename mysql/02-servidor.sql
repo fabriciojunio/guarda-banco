@@ -9,9 +9,7 @@
 -- Erro 1175. Vale para conexões novas, e é a defesa que continua de pé
 -- mesmo se o performance_schema estiver desligado.
 --
--- SET PERSIST exige MySQL 8.0. No MariaDB, coloque em my.cnf:
---     [mysqld]
---     sql_safe_updates = ON
+-- SET PERSIST grava no servidor e sobrevive ao reinício.
 -- ---------------------------------------------------------------------
 SET PERSIST sql_safe_updates = ON;
 
